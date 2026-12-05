@@ -100,16 +100,13 @@ export function TagBar({ selected, onChange, refreshKey, showCounts = false }: P
       {layout.map((item) => {
         if (item.kind === "tag") return renderTag(item, false);
         const open = !collapsed.includes(item.id);
-        const selectedCount = item.tags.filter((t) => selected.includes(t.id)).length;
         return (
           <div key={`group-${item.id}`} className="tag-bar-group-block">
             <SidebarGroupHeader
               name={item.name}
               open={open}
-              selectedCount={selectedCount}
               onToggle={() => toggleGroup(item.id, groupIds)}
               testId="tag-bar-group"
-              badgeTestId="tag-bar-group-badge"
             />
             {open && item.tags.map((tag) => renderTag(tag, true))}
           </div>

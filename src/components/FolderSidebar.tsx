@@ -88,10 +88,8 @@ export function FolderSidebar({ selected, onSelect, refreshKey, counts }: Props)
             <SidebarGroupHeader
               name={item.name}
               open={open}
-              selectedCount={item.folders.filter((f) => f === selected).length}
               onToggle={() => toggleGroup(item.id, groupIds)}
               testId="folder-sidebar-group"
-              badgeTestId="folder-sidebar-group-badge"
               iconClassName="folder-sidebar-group-icon"
             />
             {open && item.folders.map((folder) => renderFolder(folder, true))}

@@ -395,17 +395,6 @@ button.search-box-clear {
   color: var(--icon-folder);
 }
 
-/* 閉じたグループの中に選択中のタグがあるときの件数。色は .folder-sidebar-badge と同じ。 */
-.tag-bar-group-badge {
-  flex: none;
-  margin-left: auto;
-  color: var(--offline-text);
-  background-color: var(--offline-bg);
-  border-radius: var(--radius-sm);
-  padding: var(--badge-padding);
-  font-size: var(--font-sm);
-}
-
 /* グループ内のタグとフォルダは、グループ名の文字の位置に揃えて字下げする。 */
 .folder-sidebar-item.tag-bar-chip--grouped,
 .folder-sidebar-item.folder-sidebar-item--grouped {

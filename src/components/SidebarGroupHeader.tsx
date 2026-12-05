@@ -3,11 +3,8 @@ import { ChevronRightIcon, TagGroupIcon } from "./SidebarIcons";
 interface Props {
   name: string;
   open: boolean;
-  /** グループの中で選択中の項目の数。閉じているときだけバッジに出す。 */
-  selectedCount: number;
   onToggle: () => void;
   testId: string;
-  badgeTestId: string;
   /** アイコンの色を変えるための追加のクラス。 */
   iconClassName?: string;
 }
@@ -17,10 +14,8 @@ interface Props {
 export function SidebarGroupHeader({
   name,
   open,
-  selectedCount,
   onToggle,
   testId,
-  badgeTestId,
   iconClassName,
 }: Props) {
   return (
@@ -37,11 +32,6 @@ export function SidebarGroupHeader({
         className={iconClassName ? `tag-bar-group-icon ${iconClassName}` : "tag-bar-group-icon"}
       />
       <span className="tag-bar-group-name">{name}</span>
-      {!open && selectedCount > 0 && (
-        <span className="tag-bar-group-badge" data-testid={badgeTestId}>
-          {selectedCount}
-        </span>
-      )}
     </button>
   );
 }

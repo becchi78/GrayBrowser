@@ -72,15 +72,6 @@ test("保存済みの開閉状態で表示し、消えたグループの id は�
   expect(api.setCollapsedFolderGroups).toHaveBeenLastCalledWith([10, 11]);
 });
 
-test("閉じたグループに選択中のフォルダがあるときだけ、バッジを出す", async () => {
-  const { user } = await renderSidebar("C");
-  expect(screen.queryByTestId("folder-sidebar-group-badge")).toBeNull();
-
-  await user.click(groups()[0]);
-
-  expect(screen.getByTestId("folder-sidebar-group-badge")).toHaveTextContent("1");
-});
-
 test("グループの中のフォルダを選ぶと、そのパスを通知する", async () => {
   const { user, onSelect } = await renderSidebar();
 
