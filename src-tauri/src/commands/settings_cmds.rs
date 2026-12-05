@@ -99,32 +99,6 @@ pub fn list_watch_folders(db: State<Db>) -> Result<Vec<String>, String> {
     queries::read_watch_folders(&db.read_pool).map_err(|e| e.to_string())
 }
 
-/// Validates `ordered` against the stored list and persists it. Takes the
-/// connection so it is unit-testable without a Tauri `State`. The caller holds
-/// the writer lock, which makes read-validate-write atomic.
-fn apply_reorder(conn: &rusqlite::Connection, ordered: Vec<String>) -> Result<Vec<String>, String> {
-    use gb_core::watch_folders::ReorderError;
-
-    let existing = queries::get_watch_folders(conn).map_err(|e| e.to_string())?;
-    let reordered = gb_core::watch_folders::reorder(&existing, ordered).map_err(|e| match e {
-        ReorderError::Duplicate(f) => format!("並び順に同じフォルダが重複しています: \"{f}\""),
-        ReorderError::Unknown(f) => format!("登録済みの監視フォルダではありません: \"{f}\""),
-        ReorderError::Missing(f) => {
-            format!("並び順にフォルダが含まれていません(一覧が古い可能性があります): \"{f}\"")
-        }
-    })?;
-    queries::set_watch_folders(conn, &reordered).map_err(|e| e.to_string())?;
-    Ok(reordered)
-}
-
-/// Persists a new folder order. Order does not affect watching, so no
-/// `reconfigure` is needed.
-#[tauri::command]
-pub fn reorder_watch_folders(db: State<Db>, ordered: Vec<String>) -> Result<Vec<String>, String> {
-    let conn = db.writer.lock().unwrap();
-    apply_reorder(&conn, ordered)
-}
-
 #[tauri::command]
 pub fn list_watch_check_disabled_folders(db: State<Db>) -> Result<Vec<String>, String> {
     let conn = db.read_pool.get().map_err(|e| e.to_string())?;
@@ -294,6 +268,26 @@ pub fn count_videos_under_folder(db: State<Db>, folder_path: String) -> Result<u
     queries::count_videos_under_folder(&db.read_pool, &folder_path).map_err(|e| e.to_string())
 }
 
+/// The DB writes of `remove_watch_folder`. Returns the remaining folders and
+/// the NAS poll interval `reconfigure` needs. Takes the connection so it is
+/// unit-testable without a Tauri `State`; the caller holds the writer lock.
+fn apply_remove_watch_folder(
+    conn: &mut rusqlite::Connection,
+    folder_path: &str,
+) -> Result<(Vec<String>, i64), String> {
+    // The returned ids are unused: the caller's thumbnail cleanup removes the
+    // whole per-folder subdirectory in one shot instead of per id.
+    let _ = queries::delete_videos_under_folder_cascade(conn, folder_path)
+        .map_err(|e| e.to_string())?;
+    let existing = queries::get_watch_folders(conn).map_err(|e| e.to_string())?;
+    let remaining: Vec<String> = existing.into_iter().filter(|f| f != folder_path).collect();
+    queries::set_watch_folders(conn, &remaining).map_err(|e| e.to_string())?;
+    remove_from_check_disabled(conn, folder_path)?;
+    queries::delete_folder_placement(conn, folder_path).map_err(|e| e.to_string())?;
+    let interval = queries::get_nas_poll_interval_secs(conn).map_err(|e| e.to_string())?;
+    Ok((remaining, interval))
+}
+
 /// `FolderDialog`'s ✕ delete action: removes every `videos` row under
 /// `folder_path` -- plus every
 /// `video_tags`/`path_collisions` row referencing one of them, all in one
@@ -327,16 +321,7 @@ pub fn remove_watch_folder(
 
     let (remaining, nas_poll_interval_secs) = {
         let mut conn = db.writer.lock().unwrap();
-        // The returned ids are unused: thumbnail cleanup below removes the
-        // whole per-folder subdirectory in one shot instead of per id.
-        let _ = queries::delete_videos_under_folder_cascade(&mut conn, &folder_path)
-            .map_err(|e| e.to_string())?;
-        let existing = queries::get_watch_folders(&conn).map_err(|e| e.to_string())?;
-        let remaining: Vec<String> = existing.into_iter().filter(|f| f != &folder_path).collect();
-        queries::set_watch_folders(&conn, &remaining).map_err(|e| e.to_string())?;
-        remove_from_check_disabled(&conn, &folder_path)?;
-        let interval = queries::get_nas_poll_interval_secs(&conn).map_err(|e| e.to_string())?;
-        (remaining, interval)
+        apply_remove_watch_folder(&mut conn, &folder_path)?
         // `conn` (and its writer-lock guard) drops here, before reconfigure
         // does its own DB reads/watcher-startup work -- same ordering
         // `pick_watch_folders` uses, for the same reason.
@@ -456,6 +441,47 @@ fn move_renamed_video_thumbnails(
     let _ = std::fs::remove_dir(&old_thumbnail_dir);
 }
 
+/// The DB writes of `rename_watch_folder`, including its validation. Returns
+/// the command result, the NAS poll interval and the videos whose thumbnails
+/// have to move. The caller holds the writer lock.
+fn apply_rename_watch_folder(
+    conn: &mut rusqlite::Connection,
+    old_folder_path: &str,
+    new_folder_path: &str,
+) -> Result<(RenameWatchFolderResult, i64, Vec<queries::RenamedVideo>), String> {
+    let existing = queries::get_watch_folders(conn).map_err(|e| e.to_string())?;
+    validate_rename_target(&existing, old_folder_path, new_folder_path)?;
+
+    let outcome = queries::rename_watch_folder_videos(conn, old_folder_path, new_folder_path)
+        .map_err(|e| e.to_string())?;
+
+    let updated: Vec<String> = existing
+        .into_iter()
+        .map(|f| {
+            if f == old_folder_path {
+                new_folder_path.to_string()
+            } else {
+                f
+            }
+        })
+        .collect();
+    queries::set_watch_folders(conn, &updated).map_err(|e| e.to_string())?;
+    rename_in_check_disabled(conn, old_folder_path, new_folder_path)?;
+    queries::rename_folder_placement(conn, old_folder_path, new_folder_path)
+        .map_err(|e| e.to_string())?;
+    let interval = queries::get_nas_poll_interval_secs(conn).map_err(|e| e.to_string())?;
+
+    Ok((
+        RenameWatchFolderResult {
+            folders: updated,
+            renamed_count: outcome.renamed_count,
+            collision_skipped_count: outcome.collision_skipped_count,
+        },
+        interval,
+        outcome.renamed_videos,
+    ))
+}
+
 /// `FolderDialog`'s ✎ path edit action: rewrites every
 /// `videos.file_path` under `old_folder_path` to fall under
 /// `new_folder_path` instead (`queries::
@@ -483,36 +509,7 @@ pub fn rename_watch_folder(
 
     let (result, nas_poll_interval_secs, renamed_videos) = {
         let mut conn = db.writer.lock().unwrap();
-        let existing = queries::get_watch_folders(&conn).map_err(|e| e.to_string())?;
-        validate_rename_target(&existing, &old_folder_path, &new_folder_path)?;
-
-        let outcome =
-            queries::rename_watch_folder_videos(&mut conn, &old_folder_path, &new_folder_path)
-                .map_err(|e| e.to_string())?;
-
-        let updated: Vec<String> = existing
-            .into_iter()
-            .map(|f| {
-                if f == old_folder_path {
-                    new_folder_path.clone()
-                } else {
-                    f
-                }
-            })
-            .collect();
-        queries::set_watch_folders(&conn, &updated).map_err(|e| e.to_string())?;
-        rename_in_check_disabled(&conn, &old_folder_path, &new_folder_path)?;
-        let interval = queries::get_nas_poll_interval_secs(&conn).map_err(|e| e.to_string())?;
-
-        (
-            RenameWatchFolderResult {
-                folders: updated,
-                renamed_count: outcome.renamed_count,
-                collision_skipped_count: outcome.collision_skipped_count,
-            },
-            interval,
-            outcome.renamed_videos,
-        )
+        apply_rename_watch_folder(&mut conn, &old_folder_path, &new_folder_path)?
         // `conn` (and its writer-lock guard) drops here, before reconfigure
         // does its own DB reads/watcher-startup work -- same ordering
         // `pick_watch_folders`/`remove_watch_folder` use, for the same
@@ -589,40 +586,12 @@ mod tests {
         assert!(validate_rename_target(&existing, r"C:\Videos", r"E:\Renamed").is_ok());
     }
 
-    // --- reorder / per-folder update check --------------------------------
+    // --- per-folder update check ------------------------------------------
 
     fn db_with_folders(folders: &[&str]) -> (tempfile::TempDir, Db) {
         let (dir, db) = crate::db::test_support::init_temp_db();
         queries::set_watch_folders(&db.writer.lock().unwrap(), &strings(folders)).unwrap();
         (dir, db)
-    }
-
-    #[test]
-    fn reorder_persists_the_new_order() {
-        let (_d, db) = db_with_folders(&["A", "B", "C"]);
-        let conn = db.writer.lock().unwrap();
-        assert_eq!(
-            apply_reorder(&conn, strings(&["C", "A", "B"])).unwrap(),
-            strings(&["C", "A", "B"])
-        );
-        assert_eq!(
-            queries::get_watch_folders(&conn).unwrap(),
-            strings(&["C", "A", "B"])
-        );
-    }
-
-    #[test]
-    fn a_reorder_that_is_not_a_permutation_is_rejected_and_the_stored_order_stays() {
-        let (_d, db) = db_with_folders(&["A", "B"]);
-        let conn = db.writer.lock().unwrap();
-
-        let err = apply_reorder(&conn, strings(&["A", "B", "X"])).unwrap_err();
-
-        assert!(err.contains("\"X\""), "{err}");
-        assert_eq!(
-            queries::get_watch_folders(&conn).unwrap(),
-            strings(&["A", "B"])
-        );
     }
 
     #[test]
@@ -694,6 +663,61 @@ mod tests {
         assert_eq!(
             queries::get_watch_check_disabled(&conn).unwrap(),
             strings(&["B"])
+        );
+    }
+
+    // --- unregister / path change -----------------------------------------
+
+    /// "A" and "B" are registered, and "A" sits in a group.
+    fn db_with_a_grouped_folder() -> (tempfile::TempDir, Db) {
+        let (dir, db) = db_with_folders(&["A", "B"]);
+        {
+            let mut conn = db.writer.lock().unwrap();
+            queries::create_folder_group(&mut conn, "g").unwrap();
+            queries::move_folder_layout_item(
+                &mut conn,
+                &queries::FolderItemRef::Folder("A".into()),
+                gb_core::tag_layout::Direction::Up,
+            )
+            .unwrap();
+        }
+        (dir, db)
+    }
+
+    fn placement_paths(conn: &rusqlite::Connection) -> Vec<(String, bool)> {
+        conn.prepare(
+            "SELECT folder_path, group_id IS NOT NULL FROM folder_placements
+             ORDER BY folder_path",
+        )
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap()
+    }
+
+    #[test]
+    fn unregistering_a_folder_drops_its_placement() {
+        let (_d, db) = db_with_a_grouped_folder();
+        let mut conn = db.writer.lock().unwrap();
+
+        let (remaining, _) = apply_remove_watch_folder(&mut conn, "A").unwrap();
+
+        assert_eq!(remaining, strings(&["B"]));
+        assert_eq!(placement_paths(&conn), [("B".to_string(), false)]);
+    }
+
+    #[test]
+    fn changing_a_folder_path_moves_its_placement() {
+        let (_d, db) = db_with_a_grouped_folder();
+        let mut conn = db.writer.lock().unwrap();
+
+        let (result, _, _) = apply_rename_watch_folder(&mut conn, "A", "A2").unwrap();
+
+        assert_eq!(result.folders, strings(&["A2", "B"]));
+        assert_eq!(
+            placement_paths(&conn),
+            [("A2".to_string(), true), ("B".to_string(), false)]
         );
     }
 

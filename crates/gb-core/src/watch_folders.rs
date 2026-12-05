@@ -1,6 +1,5 @@
 //! Pure logic for the persisted watch-folder list (settings.watch_folders):
-//! merging newly-picked folders, reordering, and per-folder update-check
-//! filtering.
+//! merging newly-picked folders and per-folder update-check filtering.
 
 use crate::paths::PATH_SEPARATORS;
 
@@ -156,37 +155,6 @@ pub fn skipped_root_folders(video_paths: &[String], existing_folders: &[String])
     }
     roots.sort_by(|a, b| a.0.cmp(&b.0));
     roots.into_iter().map(|(_, root)| root).collect()
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub enum ReorderError {
-    #[error("duplicate folder in the requested order: {0}")]
-    Duplicate(String),
-    #[error("folder is not registered: {0}")]
-    Unknown(String),
-    #[error("folder is missing from the requested order: {0}")]
-    Missing(String),
-}
-
-/// Validates that `ordered` is a permutation of `existing` (same elements, no
-/// duplicates, none added or dropped) and returns it. Rejecting anything else
-/// keeps a stale screen from silently dropping or resurrecting folders that
-/// changed since it was loaded.
-pub fn reorder(existing: &[String], ordered: Vec<String>) -> Result<Vec<String>, ReorderError> {
-    let mut seen: Vec<&String> = Vec::with_capacity(ordered.len());
-    for folder in &ordered {
-        if seen.contains(&folder) {
-            return Err(ReorderError::Duplicate(folder.clone()));
-        }
-        if !existing.contains(folder) {
-            return Err(ReorderError::Unknown(folder.clone()));
-        }
-        seen.push(folder);
-    }
-    if let Some(missing) = existing.iter().find(|f| !ordered.contains(f)) {
-        return Err(ReorderError::Missing(missing.clone()));
-    }
-    Ok(ordered)
 }
 
 /// Returns `folders` without the ones in `disabled`, preserving order.
@@ -418,57 +386,6 @@ mod tests {
     fn skipped_roots_ignores_paths_without_a_folder_part_and_empty_input() {
         assert!(skipped_root_folders(&v(&["a.mp4", "/a.mp4", ""]), &[]).is_empty());
         assert!(skipped_root_folders(&[], &v(&[r"D:\"])).is_empty());
-    }
-
-    #[test]
-    fn reorder_accepts_a_permutation_and_returns_the_new_order() {
-        assert_eq!(
-            reorder(&v(&["A", "B", "C"]), v(&["C", "A", "B"])).unwrap(),
-            v(&["C", "A", "B"])
-        );
-    }
-
-    #[test]
-    fn reorder_accepts_the_unchanged_order() {
-        assert_eq!(
-            reorder(&v(&["A", "B"]), v(&["A", "B"])).unwrap(),
-            v(&["A", "B"])
-        );
-    }
-
-    #[test]
-    fn reorder_of_empty_lists_is_empty() {
-        assert_eq!(reorder(&[], vec![]).unwrap(), Vec::<String>::new());
-    }
-
-    #[test]
-    fn reorder_rejects_a_missing_element() {
-        assert_eq!(
-            reorder(&v(&["A", "B", "C"]), v(&["A", "B"])),
-            Err(ReorderError::Missing("C".into()))
-        );
-    }
-
-    #[test]
-    fn reorder_rejects_an_empty_order_for_a_non_empty_list() {
-        assert!(reorder(&v(&["A"]), vec![]).is_err());
-    }
-
-    #[test]
-    fn reorder_rejects_an_unknown_element() {
-        assert_eq!(
-            reorder(&v(&["A", "B"]), v(&["A", "B", "X"])),
-            Err(ReorderError::Unknown("X".into()))
-        );
-        assert!(reorder(&v(&["A", "B"]), v(&["A", "X"])).is_err());
-    }
-
-    #[test]
-    fn reorder_rejects_a_duplicate_even_when_the_length_matches() {
-        assert_eq!(
-            reorder(&v(&["A", "B"]), v(&["A", "A"])),
-            Err(ReorderError::Duplicate("A".into()))
-        );
     }
 
     #[test]

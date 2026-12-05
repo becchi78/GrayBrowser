@@ -2,11 +2,13 @@ import { TrashIcon } from "./SidebarIcons";
 
 interface Props {
   path: string;
+  /** グループの中の行か(字下げする)。 */
+  grouped: boolean;
   isFirst: boolean;
   isLast: boolean;
   /** 更新チェックが入っているか。 */
   checkEnabled: boolean;
-  /** 並べ替えの保存中。すべての行の ↑/↓ を押せなくする。 */
+  /** 並べ替えやグループの保存中。すべての行の ↑/↓ と編集の開始を押せなくする。 */
   reordering: boolean;
   /** いずれかの行で更新チェックを切り替え中。すべての行のチェックを押せなくする。 */
   toggling: boolean;
@@ -28,6 +30,7 @@ interface Props {
 // 状態は持たず、値と操作はすべて呼び出し側から受け取る。
 export function FolderRow({
   path,
+  grouped,
   isFirst,
   isLast,
   checkEnabled,
@@ -46,7 +49,10 @@ export function FolderRow({
   onCancelEdit,
 }: Props) {
   return (
-    <li className="folder-row" data-testid="folder-row">
+    <li
+      className={grouped ? "folder-row folder-row--grouped" : "folder-row"}
+      data-testid="folder-row"
+    >
       {editing ? (
         <div className="folder-row-edit">
           <div className="folder-row-edit-controls">
@@ -128,6 +134,7 @@ export function FolderRow({
             data-testid="folder-row-edit-btn"
             aria-label="パスを編集"
             onClick={onStartEdit}
+            disabled={reordering}
           >
             ✎
           </button>

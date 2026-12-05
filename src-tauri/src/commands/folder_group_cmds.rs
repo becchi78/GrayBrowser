@@ -1,0 +1,156 @@
+//! Folder group commands. Thin passthroughs to `db::queries`; folders are
+//! referred to by path. None of these change which folders are watched, so the
+//! watch manager is not reconfigured.
+
+use gb_core::folder_layout::FolderLayoutItem;
+use serde::{Deserialize, Serialize};
+use tauri::State;
+
+use crate::db::{queries, Db};
+
+/// A top-level entry of the folder layout.
+#[derive(Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum FolderLayoutItemDto {
+    Folder {
+        path: String,
+    },
+    Group {
+        id: i64,
+        name: String,
+        folders: Vec<String>,
+    },
+}
+
+impl From<FolderLayoutItem> for FolderLayoutItemDto {
+    fn from(item: FolderLayoutItem) -> Self {
+        match item {
+            FolderLayoutItem::Folder(path) => FolderLayoutItemDto::Folder { path },
+            FolderLayoutItem::Group { id, name, folders } => {
+                FolderLayoutItemDto::Group { id, name, folders }
+            }
+        }
+    }
+}
+
+/// What a move refers to.
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum FolderItemRefDto {
+    Folder { path: String },
+    Group { id: i64 },
+}
+
+impl From<FolderItemRefDto> for queries::FolderItemRef {
+    fn from(item: FolderItemRefDto) -> Self {
+        match item {
+            FolderItemRefDto::Folder { path } => queries::FolderItemRef::Folder(path),
+            FolderItemRefDto::Group { id } => queries::FolderItemRef::Group(id),
+        }
+    }
+}
+
+fn layout_dto(
+    result: anyhow::Result<Vec<FolderLayoutItem>>,
+) -> Result<Vec<FolderLayoutItemDto>, String> {
+    result
+        .map(|items| items.into_iter().map(FolderLayoutItemDto::from).collect())
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn get_folder_layout(db: State<Db>) -> Result<Vec<FolderLayoutItemDto>, String> {
+    layout_dto(queries::get_folder_layout(&db.read_pool))
+}
+
+#[tauri::command]
+pub fn move_folder_layout_item(
+    db: State<Db>,
+    item: FolderItemRefDto,
+    direction: String,
+) -> Result<Vec<FolderLayoutItemDto>, String> {
+    let direction = gb_core::tag_layout::Direction::parse(&direction)
+        .ok_or_else(|| format!("unknown direction: {direction}"))?;
+    let mut conn = db.writer.lock().unwrap();
+    layout_dto(queries::move_folder_layout_item(
+        &mut conn,
+        &item.into(),
+        direction,
+    ))
+}
+
+#[tauri::command]
+pub fn create_folder_group(
+    db: State<Db>,
+    name: String,
+) -> Result<Vec<FolderLayoutItemDto>, String> {
+    let mut conn = db.writer.lock().unwrap();
+    layout_dto(queries::create_folder_group(&mut conn, &name))
+}
+
+#[tauri::command]
+pub fn rename_folder_group(
+    db: State<Db>,
+    id: i64,
+    name: String,
+) -> Result<Vec<FolderLayoutItemDto>, String> {
+    let mut conn = db.writer.lock().unwrap();
+    layout_dto(queries::rename_folder_group(&mut conn, id, &name))
+}
+
+#[tauri::command]
+pub fn delete_folder_group(db: State<Db>, id: i64) -> Result<Vec<FolderLayoutItemDto>, String> {
+    let mut conn = db.writer.lock().unwrap();
+    layout_dto(queries::delete_folder_group(&mut conn, id))
+}
+
+#[tauri::command]
+pub fn get_collapsed_folder_groups(db: State<Db>) -> Result<Vec<i64>, String> {
+    let conn = db.read_pool.get().map_err(|e| e.to_string())?;
+    queries::get_collapsed_folder_groups(&conn).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn set_collapsed_folder_groups(db: State<Db>, ids: Vec<i64>) -> Result<(), String> {
+    let conn = db.writer.lock().unwrap();
+    queries::set_collapsed_folder_groups(&conn, &ids).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The frontend types mirror these exact shapes.
+    #[test]
+    fn dto_json_shapes_are_pinned() {
+        let dto = layout_dto(Ok(vec![
+            FolderLayoutItem::Folder(r"D:\a".into()),
+            FolderLayoutItem::Group {
+                id: 7,
+                name: "g".into(),
+                folders: vec![r"D:\b".into()],
+            },
+        ]))
+        .unwrap();
+        assert_eq!(
+            serde_json::to_value(dto).unwrap(),
+            serde_json::json!([
+                {"kind": "folder", "path": r"D:\a"},
+                {"kind": "group", "id": 7, "name": "g", "folders": [r"D:\b"]},
+            ])
+        );
+
+        let item: FolderItemRefDto =
+            serde_json::from_value(serde_json::json!({"kind": "folder", "path": "p"})).unwrap();
+        assert_eq!(
+            queries::FolderItemRef::from(item),
+            queries::FolderItemRef::Folder("p".into())
+        );
+        let item: FolderItemRefDto =
+            serde_json::from_value(serde_json::json!({"kind": "group", "id": 3})).unwrap();
+        assert_eq!(
+            queries::FolderItemRef::from(item),
+            queries::FolderItemRef::Group(3)
+        );
+    }
+}

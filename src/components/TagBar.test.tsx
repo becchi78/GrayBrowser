@@ -132,24 +132,11 @@ test("折りたたみ状態の保存に失敗しても、表示は切り替わ�
   expect(console.error).toHaveBeenCalled();
 });
 
-test("閉じたグループの中に選択中のタグがあれば、選択数のバッジを出す", async () => {
+test("閉じたグループの中にタグを選んでいても、見出しには名前だけを出す", async () => {
   vi.mocked(api.getCollapsedTagGroups).mockResolvedValue([10]);
-  await renderBar([2, 3, 1]);
+  await renderBar([2, 3]);
 
-  expect(screen.getByTestId("tag-bar-group-badge")).toHaveTextContent("2");
-  // 猫はグループ外なのでバッジに数えない。
-  expect(screen.getAllByTestId("tag-bar-group-badge")).toHaveLength(1);
-});
-
-test("バッジは、開いているグループ・選択のないグループには出さない", async () => {
-  vi.mocked(api.getCollapsedTagGroups).mockResolvedValue([10]);
-  await renderBar([1]);
-  expect(screen.queryByTestId("tag-bar-group-badge")).toBeNull();
-});
-
-test("開いているグループでは、選択があってもバッジを出さない", async () => {
-  await renderBar([2]);
-  expect(screen.queryByTestId("tag-bar-group-badge")).toBeNull();
+  expect(groups()[0].textContent).toBe("動物");
 });
 
 test("グループ内のタグのクリックは、グループなしのタグと同じく onChange に反映する", async () => {

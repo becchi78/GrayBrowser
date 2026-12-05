@@ -10,6 +10,7 @@ pub mod dedup;
 pub mod diagnostics;
 pub mod file_delete_policy;
 pub mod filename_validation;
+pub mod folder_layout;
 pub mod hash;
 pub mod image_size;
 pub mod log_level;

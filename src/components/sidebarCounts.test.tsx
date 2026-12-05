@@ -10,7 +10,9 @@ import { RatingBar } from "./RatingBar";
 import { TagBar } from "./TagBar";
 
 vi.mock("../api", () => ({
-  listWatchFolders: vi.fn(),
+  getFolderLayout: vi.fn(),
+  getCollapsedFolderGroups: vi.fn(),
+  setCollapsedFolderGroups: vi.fn(),
   checkFolderReachability: vi.fn(),
   getTagLayout: vi.fn(),
   getCollapsedTagGroups: vi.fn(),
@@ -25,7 +27,11 @@ const COUNTS: LibraryCounts = {
 };
 
 beforeEach(() => {
-  vi.mocked(api.listWatchFolders).mockResolvedValue(["D:\\TV", "E:\\Empty"]);
+  vi.mocked(api.getFolderLayout).mockResolvedValue([
+    { kind: "folder", path: "D:\\TV" },
+    { kind: "folder", path: "E:\\Empty" },
+  ]);
+  vi.mocked(api.getCollapsedFolderGroups).mockResolvedValue([]);
   vi.mocked(api.checkFolderReachability).mockResolvedValue(undefined);
   vi.mocked(api.getTagLayout).mockResolvedValue([{ kind: "tag", id: 1, name: "猫", video_count: 5 }]);
   vi.mocked(api.getCollapsedTagGroups).mockResolvedValue([]);

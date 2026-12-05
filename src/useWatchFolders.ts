@@ -1,19 +1,22 @@
 import { useEffect, useState } from "react";
 import {
   countVideosUnderFolder,
+  createFolderGroup,
+  deleteFolderGroup,
+  getFolderLayout,
   listWatchCheckDisabledFolders,
-  listWatchFolders,
+  moveFolderLayoutItem,
   pickWatchFolders,
   removeWatchFolder,
+  renameFolderGroup,
   renameWatchFolder,
-  reorderWatchFolders,
   setWatchFolderCheckEnabled,
   startScan,
 } from "./api";
-import { moveDown, moveUp } from "./lib/reorder";
 import { buildScanSummaryMessage } from "./lib/scanSummaryMessage";
 import { rescanState } from "./lib/scanTargets";
 import { errorText } from "./lib/errorText";
+import type { FolderLayoutItemDto, FolderLayoutItemRef } from "./types";
 
 interface DeleteTarget {
   path: string;
@@ -21,10 +24,11 @@ interface DeleteTarget {
 }
 
 // フォルダ管理ダイアログの状態と操作(一覧の取得、追加、再スキャン、並べ替え、
-// 更新チェックの切り替え、パスの変更、登録解除)。編集の状態は1行分だが、
-// ダイアログ全体で同時に1か所しか編集できないので、ここにまとめて持つ。
+// グループの操作、更新チェックの切り替え、パスの変更、登録解除)。パスの編集、
+// グループ名の編集、グループの作成は、ダイアログ全体で同時に1か所だけなので、
+// ここにまとめて持つ。
 export function useWatchFolders(open: boolean, onChanged: () => void) {
-  const [folders, setFolders] = useState<string[]>([]);
+  const [layout, setLayout] = useState<FolderLayoutItemDto[]>([]);
   const [editingPath, setEditingPath] = useState<string | null>(null);
   const [editingValue, setEditingValue] = useState("");
   const [editError, setEditError] = useState<string | null>(null);
@@ -39,6 +43,13 @@ export function useWatchFolders(open: boolean, onChanged: () => void) {
   const [togglingPath, setTogglingPath] = useState<string | null>(null);
   const [orderCheckError, setOrderCheckError] = useState<string | null>(null);
   const [prevOpen, setPrevOpen] = useState(open);
+  const [creating, setCreating] = useState(false);
+  const [createValue, setCreateValue] = useState("");
+  const [createError, setCreateError] = useState<string | null>(null);
+  const [editingGroupId, setEditingGroupId] = useState<number | null>(null);
+  const [groupValue, setGroupValue] = useState("");
+  const [groupError, setGroupError] = useState<string | null>(null);
+  const [groupDeleteTarget, setGroupDeleteTarget] = useState<number | null>(null);
 
   // ダイアログは閉じても unmount されずこの状態が残るので、開き直したときは
   // 編集の途中の状態(行・入力値・エラー)を捨てる。ただし保存中は捨てない。
@@ -59,6 +70,13 @@ export function useWatchFolders(open: boolean, onChanged: () => void) {
       setEditingValue("");
       setEditError(null);
     }
+    // 保存中のグループ操作も、同じ理由で結果を届ける場所を残す。
+    if (open && !reordering) {
+      setCreating(false);
+      setCreateError(null);
+      setEditingGroupId(null);
+      setGroupError(null);
+    }
   }
 
   useEffect(() => {
@@ -67,10 +85,10 @@ export function useWatchFolders(open: boolean, onChanged: () => void) {
     }
     let cancelled = false;
     // Independent so one failing call does not keep the other list stale.
-    listWatchFolders()
-      .then((rows) => {
+    getFolderLayout()
+      .then((items) => {
         if (!cancelled) {
-          setFolders(rows);
+          setLayout(items);
         }
       })
       .catch((e) => {
@@ -91,11 +109,13 @@ export function useWatchFolders(open: boolean, onChanged: () => void) {
     };
   }, [open]);
 
+  const folders = layout.flatMap((item) =>
+    item.kind === "folder" ? [item.path] : item.folders,
+  );
   const rescan = rescanState(folders, checkDisabled);
 
   // 以下の操作は useCallback で包まず、描画のたびに作り直す。そのため、
-  // どの操作もその描画時点の状態を読む(たとえば handleMove は最新の
-  // `folders` から次の順序を計算する)。
+  // どの操作もその描画時点の状態を読む。
 
   // The backend rewrites the check-disabled list on rename/remove/add, so the
   // dialog refetches it rather than mirroring the change. A failed refetch
@@ -108,10 +128,20 @@ export function useWatchFolders(open: boolean, onChanged: () => void) {
     }
   }
 
+  // 追加・解除・パスの変更は、グループと並びを含めた一覧を取り直して反映する。
+  // 取り直しの失敗は、操作そのものの失敗にはしない。
+  async function refreshLayout() {
+    try {
+      setLayout(await getFolderLayout());
+    } catch (e) {
+      setOrderCheckError(errorText(e));
+    }
+  }
+
   async function handleAdd() {
     try {
-      const merged = await pickWatchFolders();
-      setFolders(merged);
+      await pickWatchFolders();
+      await refreshLayout();
       onChanged();
       await refreshCheckDisabled();
     } catch (e) {
@@ -136,26 +166,97 @@ export function useWatchFolders(open: boolean, onChanged: () => void) {
     }
   }
 
-  // The displayed order is only replaced by the order the backend returns, so
-  // a rejected save (e.g. the list changed underneath this dialog) leaves it
-  // untouched. `reordering` blocks overlapping saves, which would otherwise be
-  // computed from a stale list.
-  async function handleMove(index: number, direction: "up" | "down") {
-    const next =
-      direction === "up" ? moveUp(folders, index) : moveDown(folders, index);
-    if (next === folders) {
-      return;
-    }
+  // Where an item goes (including in and out of a group) is decided by the
+  // backend, which returns the whole new layout; the display is only ever
+  // replaced by that, so a failed save leaves it untouched. `reordering` blocks
+  // overlapping layout saves.
+  async function handleMove(item: FolderLayoutItemRef, direction: "up" | "down") {
     setOrderCheckError(null);
     setReordering(true);
     try {
-      const saved = await reorderWatchFolders(next);
-      setFolders(saved);
+      setLayout(await moveFolderLayoutItem(item, direction));
       onChanged();
     } catch (e) {
       setOrderCheckError(errorText(e));
     } finally {
       setReordering(false);
+    }
+  }
+
+  function startCreate() {
+    cancelEdit();
+    cancelGroupEdit();
+    setCreateValue("");
+    setCreateError(null);
+    setCreating(true);
+  }
+
+  function cancelCreate() {
+    setCreating(false);
+    setCreateError(null);
+  }
+
+  async function handleCreate() {
+    setCreateError(null);
+    setReordering(true);
+    try {
+      setLayout(await createFolderGroup(createValue));
+      setCreating(false);
+      onChanged();
+    } catch (e) {
+      setCreateError(errorText(e));
+    } finally {
+      setReordering(false);
+    }
+  }
+
+  function startGroupEdit(id: number, name: string) {
+    cancelEdit();
+    cancelCreate();
+    setEditingGroupId(id);
+    setGroupValue(name);
+    setGroupError(null);
+  }
+
+  function cancelGroupEdit() {
+    setEditingGroupId(null);
+    setGroupError(null);
+  }
+
+  async function saveGroupEdit() {
+    if (editingGroupId === null) {
+      return;
+    }
+    setGroupError(null);
+    setReordering(true);
+    try {
+      setLayout(await renameFolderGroup(editingGroupId, groupValue));
+      setEditingGroupId(null);
+      onChanged();
+    } catch (e) {
+      setGroupError(errorText(e));
+    } finally {
+      setReordering(false);
+    }
+  }
+
+  async function confirmGroupDelete() {
+    if (groupDeleteTarget === null) {
+      return;
+    }
+    setOrderCheckError(null);
+    setDeleting(true);
+    try {
+      setLayout(await deleteFolderGroup(groupDeleteTarget));
+      if (editingGroupId === groupDeleteTarget) {
+        cancelGroupEdit();
+      }
+      onChanged();
+    } catch (e) {
+      setOrderCheckError(errorText(e));
+    } finally {
+      setDeleting(false);
+      setGroupDeleteTarget(null);
     }
   }
 
@@ -173,6 +274,8 @@ export function useWatchFolders(open: boolean, onChanged: () => void) {
   }
 
   function startEdit(path: string) {
+    cancelCreate();
+    cancelGroupEdit();
     setEditingPath(path);
     setEditingValue(path);
     setEditError(null);
@@ -203,7 +306,7 @@ export function useWatchFolders(open: boolean, onChanged: () => void) {
     setSavingEdit(true);
     try {
       const result = await renameWatchFolder(editingPath, trimmed);
-      setFolders(result.folders);
+      await refreshLayout();
       setRenameSummary(
         result.collision_skipped_count > 0
           ? `${result.renamed_count}件のパスを更新しました（${result.collision_skipped_count}件は既存の登録と衝突したためスキップされました）`
@@ -241,8 +344,8 @@ export function useWatchFolders(open: boolean, onChanged: () => void) {
     }
     setDeleting(true);
     try {
-      const remaining = await removeWatchFolder(deleteTarget.path);
-      setFolders(remaining);
+      await removeWatchFolder(deleteTarget.path);
+      await refreshLayout();
       setDeleteTarget(null);
       onChanged();
       await refreshCheckDisabled();
@@ -254,7 +357,7 @@ export function useWatchFolders(open: boolean, onChanged: () => void) {
   }
 
   return {
-    folders,
+    layout,
     checkDisabled,
     rescan,
     orderCheckError,
@@ -274,6 +377,23 @@ export function useWatchFolders(open: boolean, onChanged: () => void) {
     handleScan,
     handleMove,
     handleToggleCheck,
+    creating,
+    createValue,
+    setCreateValue,
+    createError,
+    startCreate,
+    cancelCreate,
+    handleCreate,
+    editingGroupId,
+    groupValue,
+    setGroupValue,
+    groupError,
+    startGroupEdit,
+    cancelGroupEdit,
+    saveGroupEdit,
+    groupDeleteTarget,
+    setGroupDeleteTarget,
+    confirmGroupDelete,
     startEdit,
     cancelEdit,
     saveEdit,

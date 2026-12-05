@@ -69,6 +69,11 @@ pub const MIGRATIONS: &[gb_core::migrations::Migration] = &[
         description: "add tag_groups and tags.group_id: display-only grouping of tags in the left pane",
         sql: include_str!("../../migrations/0013_add_tag_groups.sql"),
     },
+    gb_core::migrations::Migration {
+        version: 14,
+        description: "add folder_groups and folder_placements: display-only grouping of registered folders",
+        sql: include_str!("../../migrations/0014_add_folder_groups.sql"),
+    },
 ];
 
 /// Applies any pending migrations to `conn` inside a single transaction.

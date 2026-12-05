@@ -18,6 +18,7 @@
 
 mod attempts;
 mod duplicates;
+mod folder_groups;
 mod folders;
 mod offline;
 mod settings;
@@ -29,6 +30,7 @@ mod wb_import;
 
 pub use attempts::*;
 pub use duplicates::*;
+pub use folder_groups::*;
 pub use folders::*;
 pub use offline::*;
 pub use settings::*;

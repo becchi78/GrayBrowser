@@ -51,6 +51,14 @@ export type TagLayoutItemDto =
 export type TagLayoutKind = TagLayoutItemDto["kind"];
 export type TagMoveDirection = "up" | "down";
 
+/** 登録フォルダ一覧の1行。グループなしのフォルダか、中にフォルダを持つグループ。 */
+export type FolderLayoutItemDto =
+  | { kind: "folder"; path: string }
+  | { kind: "group"; id: number; name: string; folders: string[] };
+
+/** 移動の対象。フォルダはパスで指す。 */
+export type FolderLayoutItemRef = { kind: "folder"; path: string } | { kind: "group"; id: number };
+
 // Mirrors src-tauri's SortFieldParam/SortDirectionParam (serde
 // rename_all = "snake_case") -- these are the only valid strings the
 // list_videos command accepts for sorting.
