@@ -10,6 +10,8 @@ interface Props {
   editing: boolean;
   editingValue: string;
   editError: string | null;
+  /** 削除ボタンの読み上げ名。省略時はタググループ。 */
+  deleteLabel?: string;
   onMove: (direction: "up" | "down") => void;
   onStartEdit: () => void;
   onDelete: () => void;
@@ -18,7 +20,7 @@ interface Props {
   onCancelEdit: () => void;
 }
 
-// タグの編集画面の、グループ見出し1行。状態は持たず、値と操作は呼び出し側から受け取る。
+// タグの編集画面とフォルダ管理の、グループ見出し1行。状態は持たず、値と操作は呼び出し側から受け取る。
 export function TagGroupRow({
   name,
   disableUp,
@@ -27,6 +29,7 @@ export function TagGroupRow({
   editing,
   editingValue,
   editError,
+  deleteLabel = "タググループを削除",
   onMove,
   onStartEdit,
   onDelete,
@@ -109,7 +112,7 @@ export function TagGroupRow({
           <button
             type="button"
             className="tag-bar-edit-delete-btn"
-            aria-label="タググループを削除"
+            aria-label={deleteLabel}
             data-testid="tag-bar-edit-group-delete-btn"
             onClick={onDelete}
             disabled={busy}

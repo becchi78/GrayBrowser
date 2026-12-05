@@ -47,7 +47,7 @@ vi.mock("../api", () => ({
   readLog: vi.fn(),
   getLogDir: vi.fn(),
   listUnmatchedThumbnails: vi.fn(),
-  listWatchFolders: vi.fn(),
+  getFolderLayout: vi.fn(),
   listWatchCheckDisabledFolders: vi.fn(),
   countVideosUnderFolder: vi.fn(),
   removeWatchFolder: vi.fn(),
@@ -80,7 +80,10 @@ beforeEach(() => {
   vi.mocked(api.readLog).mockResolvedValue({ entries: [], next_offset: 0, reset: false });
   vi.mocked(api.getLogDir).mockResolvedValue("C:\\logs");
   vi.mocked(api.listUnmatchedThumbnails).mockResolvedValue([]);
-  vi.mocked(api.listWatchFolders).mockResolvedValue(["A", "B"]);
+  vi.mocked(api.getFolderLayout).mockResolvedValue([
+    { kind: "folder", path: "A" },
+    { kind: "folder", path: "B" },
+  ]);
   vi.mocked(api.listWatchCheckDisabledFolders).mockResolvedValue([]);
   vi.mocked(api.countVideosUnderFolder).mockResolvedValue(3);
   vi.mocked(api.getTagLayout).mockResolvedValue([

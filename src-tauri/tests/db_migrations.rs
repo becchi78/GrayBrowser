@@ -671,7 +671,6 @@ fn migrating_from_a_real_v12_database_adds_tag_groups_and_keeps_tag_order() {
         .query_row("SELECT MAX(version) FROM schema_version", [], |r| r.get(0))
         .unwrap();
     assert_eq!(version, latest_schema_version());
-    assert_eq!(version, 13);
 
     let ungrouped: i64 = conn
         .query_row(
@@ -701,6 +700,51 @@ fn migrating_from_a_real_v12_database_adds_tag_groups_and_keeps_tag_order() {
         )
         .unwrap();
     assert_eq!(sort, None);
+}
+
+/// Upgrading a real v13 database adds the folder group tables without touching
+/// the folder list, so the folders are shown as before.
+#[test]
+fn migrating_from_a_real_v13_database_adds_folder_groups_and_keeps_folder_order() {
+    let dir = tempfile::tempdir().expect("failed to create tempdir");
+    let db_path = dir.path().join("app.db");
+    {
+        let conn = rusqlite::Connection::open(&db_path).unwrap();
+        apply_up_to(&conn, 13);
+        conn.execute(
+            "INSERT INTO settings (key, value) VALUES ('watch_folders', ?1)",
+            [r#"["D:/b","D:/a"]"#],
+        )
+        .unwrap();
+    }
+
+    let db = db::init(&db_path).expect("db::init should upgrade a v13 database");
+    assert_eq!(
+        db::queries::get_folder_layout(&db.read_pool).unwrap(),
+        ["D:/b", "D:/a"].map(|p| gb_core::folder_layout::FolderLayoutItem::Folder(p.to_string()))
+    );
+    let conn = db.writer.lock().unwrap();
+    let version: i64 = conn
+        .query_row("SELECT MAX(version) FROM schema_version", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(version, latest_schema_version());
+
+    conn.execute("INSERT INTO folder_groups (name) VALUES ('g')", [])
+        .unwrap();
+    let first = conn.last_insert_rowid();
+    assert!(
+        conn.execute("INSERT INTO folder_groups (name) VALUES ('g')", [])
+            .is_err(),
+        "group names must be unique"
+    );
+    conn.execute("DELETE FROM folder_groups WHERE id = ?1", [first])
+        .unwrap();
+    conn.execute("INSERT INTO folder_groups (name) VALUES ('h')", [])
+        .unwrap();
+    assert!(
+        conn.last_insert_rowid() > first,
+        "collapsed state is stored by group id, so ids must not be reused"
+    );
 }
 
 /// A deleted group's id must not be handed out again: collapsed state is

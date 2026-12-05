@@ -9,6 +9,8 @@ import type { Mode, Theme } from "./lib/appearance";
 import { DEVELOPER_MODE_CHANGED_EVENT } from "./lib/developerMode";
 import type { SidebarSectionsCollapsed } from "./lib/sidebarSections";
 import type {
+  FolderLayoutItemDto,
+  FolderLayoutItemRef,
   DuplicateGroup,
   FfmpegStatusDto,
   GenerationFailuresDto,
@@ -181,8 +183,18 @@ export const removeWatchFolder = (folderPath: string) =>
   invoke<string[]>("remove_watch_folder", { folderPath });
 export const renameWatchFolder = (oldFolderPath: string, newFolderPath: string) =>
   invoke<RenameWatchFolderResult>("rename_watch_folder", { oldFolderPath, newFolderPath });
-export const reorderWatchFolders = (ordered: string[]) =>
-  invoke<string[]>("reorder_watch_folders", { ordered });
+export const getFolderLayout = () => invoke<FolderLayoutItemDto[]>("get_folder_layout");
+export const moveFolderLayoutItem = (item: FolderLayoutItemRef, direction: "up" | "down") =>
+  invoke<FolderLayoutItemDto[]>("move_folder_layout_item", { item, direction });
+export const createFolderGroup = (name: string) =>
+  invoke<FolderLayoutItemDto[]>("create_folder_group", { name });
+export const renameFolderGroup = (id: number, name: string) =>
+  invoke<FolderLayoutItemDto[]>("rename_folder_group", { id, name });
+export const deleteFolderGroup = (id: number) =>
+  invoke<FolderLayoutItemDto[]>("delete_folder_group", { id });
+export const getCollapsedFolderGroups = () => invoke<number[]>("get_collapsed_folder_groups");
+export const setCollapsedFolderGroups = (ids: number[]) =>
+  invoke<void>("set_collapsed_folder_groups", { ids });
 export const listWatchCheckDisabledFolders = () =>
   invoke<string[]>("list_watch_check_disabled_folders");
 export const setWatchFolderCheckEnabled = (folderPath: string, enabled: boolean) =>

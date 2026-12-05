@@ -389,6 +389,12 @@ button.search-box-clear {
   text-overflow: ellipsis;
 }
 
+/* フォルダグループのアイコンは、フォルダの色にする。 */
+.tag-bar-group-icon.folder-sidebar-group-icon,
+.folder-dialog .tag-bar-edit-group-icon {
+  color: var(--icon-folder);
+}
+
 /* 閉じたグループの中に選択中のタグがあるときの件数。色は .folder-sidebar-badge と同じ。 */
 .tag-bar-group-badge {
   flex: none;
@@ -400,8 +406,9 @@ button.search-box-clear {
   font-size: var(--font-sm);
 }
 
-/* グループ内のタグは、グループ名の文字の位置に揃えて字下げする。 */
-.folder-sidebar-item.tag-bar-chip--grouped {
+/* グループ内のタグとフォルダは、グループ名の文字の位置に揃えて字下げする。 */
+.folder-sidebar-item.tag-bar-chip--grouped,
+.folder-sidebar-item.folder-sidebar-item--grouped {
   padding-left: calc(0.75em + 0.9em + 1.1em + 0.8em);
 }
 
@@ -1740,6 +1747,10 @@ button.search-box-clear {
   align-items: center;
   gap: var(--space-2);
   padding: var(--space-1) 0;
+}
+
+.folder-row--grouped {
+  padding-left: var(--space-4);
 }
 
 .folder-row-path {

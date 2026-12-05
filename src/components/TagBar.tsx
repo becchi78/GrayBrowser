@@ -1,11 +1,12 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { getCollapsedTagGroups, getTagLayout, setCollapsedTagGroups } from "../api";
 import { onCatalogChanged } from "../events";
 import { createTrailingDebounce } from "../lib/timing";
+import { useCollapsedGroups } from "../useCollapsedGroups";
 import { REFETCH_DELAY_MS } from "../useLibraryCounts";
 import type { TagLayoutItemDto, TagWithCountDto } from "../types";
 import { CountPill } from "./CountPill";
-import { ChevronRightIcon, TagGroupIcon } from "./SidebarIcons";
+import { SidebarGroupHeader } from "./SidebarGroupHeader";
 
 interface Props {
   selected: number[];
@@ -25,10 +26,10 @@ interface Props {
 // この部品自体には編集への導線は置かない。
 export function TagBar({ selected, onChange, refreshKey, showCounts = false }: Props) {
   const [layout, setLayout] = useState<TagLayoutItemDto[]>([]);
-  const [collapsed, setCollapsed] = useState<number[]>([]);
-  // 読み込み前にユーザーが開閉したら、あとから届く保存済みの状態で上書きしない
-  // (上書きすると、表示が直前の保存内容と食い違う)。
-  const toggledRef = useRef(false);
+  const { collapsed, toggleGroup } = useCollapsedGroups(
+    getCollapsedTagGroups,
+    setCollapsedTagGroups,
+  );
 
   // get_tag_layout on mount + re-fetch on catalog:changed -- a newly assigned
   // tag (via a video's own TagEditor) must appear as a candidate here without
@@ -54,42 +55,12 @@ export function TagBar({ selected, onChange, refreshKey, showCounts = false }: P
     };
   }, [refreshKey]);
 
-  // 折りたたみ状態は起動時に1回だけ読む(未保存なら全部開く)。
-  useEffect(() => {
-    let cancelled = false;
-    getCollapsedTagGroups()
-      .then((ids) => {
-        if (!cancelled && !toggledRef.current) setCollapsed(ids);
-      })
-      .catch(console.error);
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
   if (layout.length === 0) return null;
 
   function toggle(tagId: number) {
     onChange(
       selected.includes(tagId) ? selected.filter((id) => id !== tagId) : [...selected, tagId],
     );
-  }
-
-  function toggleGroup(groupId: number) {
-    const existing = new Set<number>();
-    for (const item of layout) {
-      if (item.kind === "group") existing.add(item.id);
-    }
-    const toggled = collapsed.includes(groupId)
-      ? collapsed.filter((id) => id !== groupId)
-      : [...collapsed, groupId];
-    // 削除済みのグループの id は、保存のたびに落とす。残すと状態が溜まり続ける。
-    const next = toggled.filter((id) => existing.has(id));
-    // Optimistic: the UI flips immediately; a failed save only costs
-    // persistence across restarts, so it is logged rather than reverted.
-    toggledRef.current = true;
-    setCollapsed(next);
-    setCollapsedTagGroups(next).catch((e) => console.error(e));
   }
 
   function renderTag(tag: TagWithCountDto, grouped: boolean) {
@@ -113,6 +84,8 @@ export function TagBar({ selected, onChange, refreshKey, showCounts = false }: P
     );
   }
 
+  const groupIds = layout.flatMap((item) => (item.kind === "group" ? [item.id] : []));
+
   return (
     <div className="tag-bar" data-testid="tag-bar">
       <button
@@ -130,23 +103,14 @@ export function TagBar({ selected, onChange, refreshKey, showCounts = false }: P
         const selectedCount = item.tags.filter((t) => selected.includes(t.id)).length;
         return (
           <div key={`group-${item.id}`} className="tag-bar-group-block">
-            <button
-              type="button"
-              className="folder-sidebar-item tag-bar-group"
-              title={item.name}
-              aria-expanded={open}
-              onClick={() => toggleGroup(item.id)}
-              data-testid="tag-bar-group"
-            >
-              <ChevronRightIcon className="tag-bar-group-chevron" />
-              <TagGroupIcon className="tag-bar-group-icon" />
-              <span className="tag-bar-group-name">{item.name}</span>
-              {!open && selectedCount > 0 && (
-                <span className="tag-bar-group-badge" data-testid="tag-bar-group-badge">
-                  {selectedCount}
-                </span>
-              )}
-            </button>
+            <SidebarGroupHeader
+              name={item.name}
+              open={open}
+              selectedCount={selectedCount}
+              onToggle={() => toggleGroup(item.id, groupIds)}
+              testId="tag-bar-group"
+              badgeTestId="tag-bar-group-badge"
+            />
             {open && item.tags.map((tag) => renderTag(tag, true))}
           </div>
         );
