@@ -294,8 +294,18 @@ button:disabled {
 .search-box-wrap {
   position: relative;
   display: flex;
-  flex: 1;
+  flex: 1 1 0;
   min-width: 12em;
+}
+
+/* 検索ボックスと 1:2 で残りの幅を分ける、絞り込み中バーの置き場。中身が無くても
+   幅を取るので、検索ボックスの幅は絞り込みの有無で変わらない。中身は絶対配置に
+   して行の高さの計算から外し、バーの出入りで下の一覧が上下に動かないようにする。 */
+.header-filter-slot {
+  position: relative;
+  align-self: stretch;
+  flex: 2 1 0;
+  min-width: 0;
 }
 
 .search-box {
@@ -2677,36 +2687,59 @@ button.search-box-clear {
   }
 }
 
-/* ---- 絞り込み中バー(検索ボックスの下。全テーマ共通) ---- */
+/* ---- 絞り込み中バー(検索ボックスの右。全テーマ共通) ---- */
 
+/* 高さはヘッダーの他のコントロール(約25〜26px)に収める。行の高さに数えられない
+   ので、超えた分は上下にはみ出して見える。行間を詰めているのはそのため(チップの
+   高さ + 横スクロールバー 6px で収まる値)。 */
 .filter-bar {
+  position: absolute;
+  inset: 0;
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
-  gap: var(--space-2) var(--space-3);
-  flex-shrink: 0;
+  gap: var(--space-3);
   font-size: var(--font-sm);
+  line-height: 1.4;
 }
 
 .filter-bar-title {
+  flex-shrink: 0;
   color: var(--text-muted);
   white-space: nowrap;
 }
 
+/* 見出しと「すべて解除」は固定し、チップの列だけを横スクロールさせる。
+   scrollbar-width / scrollbar-color は指定しない。指定すると下の
+   ::-webkit-scrollbar が無効になり、高さを決められなくなる。 */
 .filter-bar-chips {
   list-style: none;
   margin: 0;
   padding: 0;
   display: flex;
-  flex-wrap: wrap;
   gap: var(--space-2);
+  min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
 }
 
+.filter-bar-chips::-webkit-scrollbar {
+  height: 6px;
+}
+.filter-bar-chips::-webkit-scrollbar-thumb {
+  background: var(--scrollbar-thumb);
+  border-radius: 3px;
+}
+.filter-bar-chips::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+/* max-width の 100% は、長い名前1つでも×がスクロールせずに見えるようにするため。 */
 .filter-bar-chip {
   display: inline-flex;
+  flex-shrink: 0;
   align-items: center;
   gap: 0.4em;
-  max-width: 28em;
+  max-width: min(28em, 100%);
   padding: 0 0.3em 0 0.8em;
   border: 1px solid var(--accent);
   border-radius: var(--chip-radius);
@@ -2727,7 +2760,8 @@ button.search-box-clear {
   font-weight: var(--weight-strong);
 }
 
-/* グローバルな`button`の枠・影・padding を打ち消した、文字だけの×。 */
+/* グローバルな`button`の枠・影・padding を打ち消した、文字だけの×。font-size は
+   `.header-row-primary button` の指定で二重に縮まないよう継承させる。 */
 button.filter-bar-chip-remove {
   padding: 0 0.4em;
   border: none;
@@ -2735,6 +2769,7 @@ button.filter-bar-chip-remove {
   box-shadow: none;
   background: transparent;
   color: var(--text-muted);
+  font-size: inherit;
   line-height: inherit;
 }
 
@@ -2743,8 +2778,16 @@ button.filter-bar-chip-remove:hover {
   background-color: var(--hover-bg);
 }
 
-.filter-bar-clear-all {
+/* チップの列はスクロール領域なので、外側の枠は切れる。 */
+button.filter-bar-chip-remove:focus-visible {
+  outline-offset: var(--focus-ring-offset-inset);
+}
+
+button.filter-bar-clear-all {
+  flex-shrink: 0;
+  padding: 0 var(--space-1);
   font-size: inherit;
+  white-space: nowrap;
 }
 
 /* ---- テーマ別の見た目(DOM は全テーマ共通。差はトークンの値だけで表す) ---- */

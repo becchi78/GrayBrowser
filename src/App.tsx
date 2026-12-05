@@ -172,6 +172,19 @@ function AppContent({
           at the right end of this row is the app's only menu. */}
       <div className="header-row-primary" data-testid="header-row-primary">
         <SearchBox value={search} onChange={setSearch} />
+        {/* 枠は絞り込んでいないときも置く。無くすと検索窓の幅が絞り込みの有無で
+            伸び縮みする。 */}
+        <div className="header-filter-slot">
+          <FilterBar
+            folderPath={folderPath}
+            onFolderPathChange={setFolderPath}
+            tagIds={tagIds}
+            onTagIdsChange={setTagIds}
+            ratings={ratings}
+            onRatingsChange={setRatings}
+            tagBarRefreshKey={tagBarRefreshKey}
+          />
+        </div>
         <SortControl
           field={sortField}
           direction={sortDirection}
@@ -196,15 +209,6 @@ function AppContent({
           onSelectMode={onSelectMode}
         />
       </div>
-      <FilterBar
-        folderPath={folderPath}
-        onFolderPathChange={setFolderPath}
-        tagIds={tagIds}
-        onTagIdsChange={setTagIds}
-        ratings={ratings}
-        onRatingsChange={setRatings}
-        tagBarRefreshKey={tagBarRefreshKey}
-      />
       <div className="main-area">
         <LeftPane
           folderPath={folderPath}

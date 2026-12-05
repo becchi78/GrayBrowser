@@ -59,3 +59,26 @@ test("チェックボックスの列幅は、全テーマが 0 より大きい�
 test("絞り込み中バーには件数用のスタイルが残っていない", () => {
   expect(css).not.toContain("filter-bar-count");
 });
+
+// jsdom はレイアウトしないので、検索ボックスの幅とヘッダーの高さが絞り込みの
+// 有無で変わらないための指定を、CSS のテキストで見張る。
+function bodyOf(selector: string): string {
+  const found = [...css.matchAll(/([^{}]+)\{([^}]*)\}/g)].filter(
+    (m) => m[1].trim() === selector,
+  );
+  expect(found, selector).toHaveLength(1);
+  return found[0][2];
+}
+
+test("検索ボックスと絞り込み中バーの枠は、残りの幅を 1:2 で分ける", () => {
+  expect(bodyOf(".search-box-wrap")).toMatch(/flex:\s*1 1 0;/);
+  expect(bodyOf(".search-box-wrap")).toMatch(/min-width:\s*12em;/);
+  expect(bodyOf(".header-filter-slot")).toMatch(/flex:\s*2 1 0;/);
+  expect(bodyOf(".header-filter-slot")).toMatch(/min-width:\s*0;/);
+});
+
+test("絞り込み中バーはヘッダーの高さに影響せず、チップは1行で横スクロールする", () => {
+  expect(bodyOf(".filter-bar")).toMatch(/position:\s*absolute;/);
+  expect(bodyOf(".filter-bar-chips")).toMatch(/overflow-x:\s*auto;/);
+  expect(bodyOf(".filter-bar-chips")).not.toMatch(/flex-wrap|scrollbar-/);
+});
