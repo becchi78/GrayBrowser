@@ -40,6 +40,15 @@ test("名前の分からないタグはチップにしないが、アクティ�
   assert.equal(hasActiveFilter(sel), true);
 });
 
+test("未設定(0)は「未設定」のチップになり、★より前に並ぶ", () => {
+  const chips = buildFilterChips({ folderPath: null, tagIds: [], ratings: [3, 0] }, names);
+  assert.deepEqual(chips, [
+    { kind: "rating", value: 0, label: "未設定" },
+    { kind: "rating", value: 3, label: "★★★" },
+  ]);
+  assert.equal(hasActiveFilter({ folderPath: null, tagIds: [], ratings: [0] }), true);
+});
+
 test("入力の ratings を並べ替えて壊さない", () => {
   const ratings = [5, 3];
   buildFilterChips({ folderPath: null, tagIds: [], ratings }, names);

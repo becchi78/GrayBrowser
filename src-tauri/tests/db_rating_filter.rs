@@ -60,8 +60,7 @@ fn rating_filters_by_exact_match() {
         insert_rated(&conn, "r5", r"C:\Videos\e.mp4", 5);
     }
 
-    // Neither lower nor higher ratings may leak in, and the unrated
-    // (rating=0) video never matches any selectable rating (1..=5).
+    // Neither lower nor higher ratings may leak in, nor the unrated video.
     assert_eq!(list_with_rating(&db.read_pool, &[1]), vec!["r1"]);
     let mut rated_2 = list_with_rating(&db.read_pool, &[2]);
     rated_2.sort();
@@ -72,7 +71,7 @@ fn rating_filters_by_exact_match() {
 }
 
 #[test]
-fn rating_always_excludes_unrated_videos() {
+fn star_ratings_exclude_unrated_videos() {
     let (_dir, db) = init_temp_db();
     {
         let conn = db.writer.lock().unwrap();
@@ -158,7 +157,7 @@ fn multiple_ratings_match_any_of_them() {
     reversed.sort();
     assert_eq!(reversed, vec!["r1", "r2"]);
 
-    // Listing every rating excludes only the unrated video.
+    // Listing every star value excludes only the unrated video.
     let mut all = list_with_rating(&db.read_pool, &[1, 2, 3, 4, 5]);
     all.sort();
     assert_eq!(all, vec!["r1", "r2", "r3"]);
@@ -174,4 +173,101 @@ fn duplicate_ratings_behave_like_a_single_value() {
     }
 
     assert_eq!(list_with_rating(&db.read_pool, &[2, 2, 2]), vec!["r2"]);
+}
+
+#[test]
+fn zero_selects_only_unrated_videos() {
+    let (_dir, db) = init_temp_db();
+    {
+        let conn = db.writer.lock().unwrap();
+        insert_rated(&conn, "unrated", r"C:\Videos\a.mp4", 0);
+        insert_rated(&conn, "rated_1", r"C:\Videos\b.mp4", 1);
+        insert_rated(&conn, "rated_5", r"C:\Videos\c.mp4", 5);
+    }
+
+    assert_eq!(list_with_rating(&db.read_pool, &[0]), vec!["unrated"]);
+}
+
+/// A video that was never rated (the column default) and one whose rating was
+/// cleared are both unrated.
+#[test]
+fn default_and_cleared_ratings_both_count_as_unrated() {
+    let (_dir, db) = init_temp_db();
+    {
+        let conn = db.writer.lock().unwrap();
+        conn.execute(
+            "INSERT INTO videos (id, file_path, file_name, file_size, quick_hash, status)
+             VALUES ('never_rated', ?1, 'a.mp4', 1, 'h', 'online')",
+            [r"C:\Videos\a.mp4"],
+        )
+        .unwrap();
+        insert_rated(&conn, "cleared", r"C:\Videos\b.mp4", 4);
+        queries::set_rating(&conn, "cleared", 0).unwrap();
+    }
+
+    let mut ids = list_with_rating(&db.read_pool, &[0]);
+    ids.sort();
+    assert_eq!(ids, vec!["cleared", "never_rated"]);
+}
+
+#[test]
+fn zero_combines_with_star_ratings_as_or() {
+    let (_dir, db) = init_temp_db();
+    {
+        let conn = db.writer.lock().unwrap();
+        insert_rated(&conn, "unrated", r"C:\Videos\a.mp4", 0);
+        insert_rated(&conn, "r2", r"C:\Videos\b.mp4", 2);
+        insert_rated(&conn, "r3", r"C:\Videos\c.mp4", 3);
+    }
+
+    let mut ids = list_with_rating(&db.read_pool, &[0, 3]);
+    ids.sort();
+    assert_eq!(ids, vec!["r3", "unrated"]);
+}
+
+/// "Unrated" narrows within the folder and tag filters like any other rating.
+#[test]
+fn zero_combines_with_folder_and_tag_filters_as_an_and_condition() {
+    let (_dir, db) = init_temp_db();
+    {
+        let conn = db.writer.lock().unwrap();
+        insert_rated(&conn, "in_tagged", r"C:\Videos\a.mp4", 0);
+        insert_rated(&conn, "in_untagged", r"C:\Videos\sub\b.mp4", 0);
+        insert_rated(&conn, "in_rated", r"C:\Videos\c.mp4", 3);
+        // A sibling folder sharing the name prefix.
+        insert_rated(&conn, "out_tagged", r"C:\Videos2\d.mp4", 0);
+    }
+    let tag = {
+        let mut conn = db.writer.lock().unwrap();
+        let tag = queries::assign_tag_to_video(&mut conn, "in_tagged", "favorite").unwrap();
+        for id in ["in_rated", "out_tagged"] {
+            queries::assign_tag_to_video(&mut conn, id, "favorite").unwrap();
+        }
+        tag
+    };
+
+    let list = |tag_ids: &[i64], folder: Option<&str>| -> Vec<String> {
+        let mut ids: Vec<String> = queries::list_videos_filtered(
+            &db.read_pool,
+            &[],
+            SortField::CreatedAt,
+            SortDirection::Desc,
+            tag_ids,
+            folder,
+            &[0],
+        )
+        .unwrap()
+        .into_iter()
+        .map(|v| v.id)
+        .collect();
+        ids.sort();
+        ids
+    };
+
+    assert_eq!(
+        list(&[], Some(r"C:\Videos")),
+        vec!["in_tagged", "in_untagged"]
+    );
+    assert_eq!(list(&[tag.id], None), vec!["in_tagged", "out_tagged"]);
+    assert_eq!(list(&[tag.id], Some(r"C:\Videos")), vec!["in_tagged"]);
 }

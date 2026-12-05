@@ -193,10 +193,9 @@ pub fn get_video_properties(
 /// `ratings` (the rating bar's filter) is a fifth, independently-ANDed
 /// filter: when non-empty, a row matches if its `rating` equals any listed
 /// value exactly (OR within this filter; not "n or higher"). Duplicates are
-/// dropped so the placeholder list stays minimal. The frontend only ever
-/// sends values `>= 1` (there is no "show only unrated" mode), so unrated
-/// rows (`rating = 0`) are naturally excluded whenever this filter is
-/// active, with no special-casing needed here. An empty `search_terms`+
+/// dropped so the placeholder list stays minimal. `0` selects unrated rows:
+/// the column defaults to `0`, clearing a rating writes `0` and nothing
+/// writes `NULL`, so "unrated" needs no `NULL` case. An empty `search_terms`+
 /// `tag_ids`+`ratings` and `folder_path: None`
 /// (the common "browse everything" case) degrades to a plain unfiltered
 /// listing.

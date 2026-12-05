@@ -45,7 +45,7 @@ export interface ListVideosOptions {
   tagIds?: number[];
   /** Restricts to videos under this watch folder; `null`/omitted = every folder ("すべて"). */
   folderPath?: string | null;
-  /** Restricts to videos whose rating equals any of these values exactly (OR); empty/omitted = every rating. */
+  /** Restricts to videos whose rating equals any of these values exactly (OR; 0 = unrated); empty/omitted = every rating. */
   ratings?: number[];
 }
 

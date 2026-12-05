@@ -226,8 +226,8 @@ pub async fn start_scan(
 /// passes it, this argument is a no-op (matches every row, same as
 /// omitting it).
 /// `ratings`, when non-empty, restricts results to videos whose `rating`
-/// equals any listed value exactly (the rating bar; OR) -- `None` or an empty
-/// list is a no-op (matches every row, same as omitting it).
+/// equals any listed value exactly (the rating bar; OR; `0` means unrated) --
+/// `None` or an empty list is a no-op (matches every row, same as omitting it).
 ///
 /// `async` so a tens-of-thousands-row read runs off the main thread, which
 /// would otherwise stall window events while a large library is being read.

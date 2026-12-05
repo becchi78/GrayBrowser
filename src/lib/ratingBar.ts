@@ -3,16 +3,17 @@
 // パターン（コンポーネント側からimportして使う）。
 
 /**
- * 絞り込みに使える評価の選択肢。ラベルは`StarRating`の入力用★列と同じ
- * 「★をN個並べる」表記に揃える。未評価(0)での抽出は提供しない。
+ * 絞り込みに使える評価の選択肢。0は「未設定」(評価を付けていない、または外した動画)。
+ * 星のラベルは`StarRating`の入力用★列と同じ「★をN個並べる」表記に揃える。
  */
-export const RATING_FILTER_OPTIONS: { value: number; label: string }[] = [1, 2, 3, 4, 5].map(
+export const RATING_FILTER_OPTIONS: { value: number; label: string }[] = [0, 1, 2, 3, 4, 5].map(
   (value) => ({ value, label: ratingLabel(value) }),
 );
 
 /** 評価の表示。左ペインの選択肢と絞り込み中バーのチップで同じ表記にする。 */
 export function ratingLabel(value: number): string {
-  return "★".repeat(value);
+  // 0は★が0個で空文字になり、何を選んでいるか読めないので、言葉で表す。
+  return value === 0 ? "未設定" : "★".repeat(value);
 }
 
 /**

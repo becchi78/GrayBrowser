@@ -27,6 +27,23 @@ test("入力の配列は変更せず、新しい配列を返す", () => {
   assert.deepEqual(removed, [2]);
 });
 
+test("選択肢は未設定(0)が先頭で、★1〜★5が続く", () => {
+  assert.deepEqual(
+    RATING_FILTER_OPTIONS.map((o) => o.value),
+    [0, 1, 2, 3, 4, 5],
+  );
+  assert.equal(RATING_FILTER_OPTIONS[0].label, "未設定");
+});
+
+test("未設定(0)は★と同時に有効にでき、もう一度で外れる", () => {
+  assert.deepEqual(toggleRating([3], 0), [0, 3]);
+  assert.deepEqual(toggleRating([0, 3], 0), [3]);
+});
+
+test("ratingLabel は0を「未設定」にする", () => {
+  assert.equal(ratingLabel(0), "未設定");
+});
+
 test("ratingLabel は★をN個並べ、左ペインの選択肢と同じ表記になる", () => {
   assert.equal(ratingLabel(3), "★★★");
   for (const opt of RATING_FILTER_OPTIONS) assert.equal(opt.label, ratingLabel(opt.value));
