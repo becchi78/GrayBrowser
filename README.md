@@ -7,7 +7,8 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![CI](https://github.com/becchi78/GrayBrowser/actions/workflows/ci.yml/badge.svg)](https://github.com/becchi78/GrayBrowser/actions/workflows/ci.yml)
-![Version](https://img.shields.io/badge/version-0.19.3-blue.svg)
+![Version](https://img.shields.io/badge/version-1.0.0-blue.svg)
+[![X](https://img.shields.io/badge/X-%40becchi__studio-000000.svg?logo=x)](https://x.com/becchi_studio)
 
 大量のローカル動画ファイルを高速にスキャン・カタログ化し、タグ付け・レーティング・検索で整理できる、Windows向けのローカル動画管理デスクトップアプリです。
 

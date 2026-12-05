@@ -13,6 +13,7 @@ import {
 } from "../lib/appearance";
 import { placeDropdownRightAligned, placeSubmenu, type MenuPosition } from "../lib/contextMenu";
 import { focusFirstItem, moveMenuFocus, type FocusMove } from "../lib/menuFocus";
+import { openExternal, X_ACCOUNT_URL } from "../lib/openExternal";
 import type { DialogKind } from "../useActiveDialog";
 import { useDeveloperMode } from "../useDeveloperMode";
 
@@ -186,6 +187,7 @@ export function AppMenu({ openDialog, appearance, onSelectTheme, onSelectMode }:
         ...(developerMode
           ? [dialog("versionPin", "バージョンを指定してインストール...", "versionPin")]
           : []),
+        { id: "x", label: "公式X (@becchi_studio)", onSelect: () => openExternal(X_ACCOUNT_URL) },
         dialog("about", "バージョン情報", "about"),
         ...(developerMode
           ? [

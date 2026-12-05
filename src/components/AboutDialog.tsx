@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { getVersion } from "@tauri-apps/api/app";
-import { invoke } from "@tauri-apps/api/core";
 import { getReleaseStatus, type ReleaseStatus } from "../api";
+import { openExternal } from "../lib/openExternal";
 import { useDeveloperMode } from "../useDeveloperMode";
 import { ModalShell } from "./ModalShell";
 
@@ -18,14 +18,6 @@ const LINKS = [
   { label: "GitHub Sponsors", url: "https://github.com/sponsors/becchi78" },
   { label: "Ko-fi", url: "https://ko-fi.com/becchi78" },
 ] as const;
-
-// <a href> だとWebView内で遷移してアプリの画面が置き換わるため、ボタンから
-// opener プラグインでOS既定のブラウザを開く。npm 側のプラグインは入れていない。
-function openExternal(url: string) {
-  invoke("plugin:opener|open_url", { url }).catch((e) => {
-    console.error(e);
-  });
-}
 
 // window.alert は使わない(ConfirmDialog と同様、ESLint で禁止している)。
 // バージョンは tauri.conf.json の値を実行時に取得し、リリースごとに

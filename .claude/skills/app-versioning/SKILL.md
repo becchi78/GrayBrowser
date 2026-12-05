@@ -42,7 +42,7 @@ description: GrayBrowserのバージョン番号(SemVer)を更新する際の判
 あわせて、次も同じPR(個別リリース)またはリリース用PR(まとめリリース)で更新する。`scripts/release/check-version.mjs`が検査するのは上の3ファイルと`CHANGELOG.md`の項だけなので、この2つは検査されない(更新を忘れてもタグ前に検知されない)。
 
 - `Cargo.lock` の `graybrowser` のエントリ(`Cargo.toml`の更新に追従する)。
-- `README.md` のバージョン表示(バッジの`alpha (x.y.z)`と、「現在のバージョンは **x.y.z(開発版)** です」の文)。
+- `README.md` の版バッジ(`version-x.y.z`)。
 
 ## 手順
 
