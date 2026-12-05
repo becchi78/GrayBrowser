@@ -1,18 +1,14 @@
 // AppMenu: ハンバーガーの1階層目とサブメニューの内容・開閉・キーボード操作・位置。
-import { invoke } from "@tauri-apps/api/core";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import * as api from "../api";
 import type { Appearance, Mode, Theme } from "../lib/appearance";
-import capability from "../../src-tauri/capabilities/default.json";
 import manifest from "../themes/manifest.json";
 import { settle } from "../testing/async";
 import { registerUndismissibleModal } from "../undismissibleModals";
 import { useActiveDialog, type DialogKind } from "../useActiveDialog";
 import { AppMenu } from "./AppMenu";
-
-vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 
 vi.mock("../api", () => ({
   runManualBackup: vi.fn(),
@@ -64,7 +60,7 @@ const SUBMENUS: Record<string, string[]> = {
   tag: ["タグの編集..."],
   theme: ["Graphite", "Navy Console", "Fluent Mica", "Dark Cinema", "System", "Light", "Dark"],
   settings: ["設定..."],
-  help: ["動作ログ...", "更新の確認...", "公式X (@becchi_studio)", "バージョン情報"],
+  help: ["動作ログ...", "更新の確認...", "バージョン情報"],
 };
 
 beforeEach(() => {
@@ -73,7 +69,6 @@ beforeEach(() => {
   vi.mocked(api.quitApp).mockResolvedValue(undefined);
   vi.mocked(api.getDeveloperMode).mockResolvedValue(false);
   vi.mocked(api.openDevtools).mockResolvedValue(undefined);
-  vi.mocked(invoke).mockReset().mockResolvedValue(undefined);
 });
 
 afterEach(() => {
@@ -256,7 +251,7 @@ test("開発者モードがオフなら、ヘルプに開発者向けの項目�
   await settle();
   await openGroup("help");
 
-  expect(labelsOf(submenu("help"))).toEqual(SUBMENUS.help);
+  expect(labelsOf(submenu("help"))).toEqual(["動作ログ...", "更新の確認...", "バージョン情報"]);
 });
 
 test("開発者モードがオンなら、ヘルプに診断情報と開発者ツールを出す", async () => {
@@ -765,14 +760,4 @@ test("閉じられるダイアログなら、実際の useActiveDialog 経由で
   await userEvent.click(screen.getByRole("menuitem", { name: "動作ログ..." }));
 
   expect(screen.getByTestId("active")).toHaveTextContent("log");
-});
-
-test("公式Xを選ぶと、許可リストにある URL を既定のブラウザで開き、メニューを閉じる", async () => {
-  renderMenu();
-  await openGroup("help");
-  await userEvent.click(screen.getByRole("menuitem", { name: "公式X (@becchi_studio)" }));
-  const url = "https://x.com/becchi_studio";
-  expect(invoke).toHaveBeenCalledWith("plugin:opener|open_url", { url });
-  expect(JSON.stringify(capability.permissions)).toContain(JSON.stringify({ url }));
-  expect(queryTopMenu()).toBeNull();
 });

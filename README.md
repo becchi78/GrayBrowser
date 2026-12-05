@@ -158,7 +158,7 @@ npm run test:e2e
 本プロジェクトはAI(Claude Code)を活用して個人開発者が開発・保守しています。継続的な開発にかかる費用を支援していただける方は、以下から寄付を受け付けています。
 
 - [GitHub Sponsors](https://github.com/sponsors/becchi78)
-- [Ko-fi](https://ko-fi.com/becchi78)
+- [Ko-fi](https://ko-fi.com/becchi78): このアプリが気に入ったら、コーヒーを1杯おごってもらえるとうれしいです。
 
 ## ライセンス
 

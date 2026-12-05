@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { getVersion } from "@tauri-apps/api/app";
+import { invoke } from "@tauri-apps/api/core";
 import { getReleaseStatus, type ReleaseStatus } from "../api";
-import { openExternal } from "../lib/openExternal";
 import { useDeveloperMode } from "../useDeveloperMode";
 import { ModalShell } from "./ModalShell";
 
@@ -13,11 +13,24 @@ interface Props {
 // ここの URL は src-tauri/capabilities/default.json の opener:allow-open-url の
 // 許可リストと完全一致でなければならない(許可外の URL は開けない)。
 // 変更するときは両方を揃えること。
-const LINKS = [
+const LINKS: readonly { label: string; url: string; note?: string }[] = [
   { label: "GitHub リポジトリ", url: "https://github.com/becchi78/GrayBrowser" },
+  { label: "X (@becchi_studio)", url: "https://x.com/becchi_studio" },
   { label: "GitHub Sponsors", url: "https://github.com/sponsors/becchi78" },
-  { label: "Ko-fi", url: "https://ko-fi.com/becchi78" },
-] as const;
+  {
+    label: "Ko-fi",
+    url: "https://ko-fi.com/becchi78",
+    note: "このアプリが気に入ったら、コーヒーを1杯おごってもらえるとうれしいです。",
+  },
+];
+
+// <a href> だとWebView内で遷移してアプリの画面が置き換わるため、ボタンから
+// opener プラグインでOS既定のブラウザを開く。npm 側のプラグインは入れていない。
+function openExternal(url: string) {
+  invoke("plugin:opener|open_url", { url }).catch((e) => {
+    console.error(e);
+  });
+}
 
 // window.alert は使わない(ConfirmDialog と同様、ESLint で禁止している)。
 // バージョンは tauri.conf.json の値を実行時に取得し、リリースごとに
@@ -118,6 +131,7 @@ function AboutDialogContent({ onClose }: { onClose: () => void }) {
       <ul className="about-dialog-links">
         {LINKS.map((l) => (
           <li key={l.url}>
+            {l.note && <p className="about-dialog-text">{l.note}</p>}
             <button type="button" className="link-button" onClick={() => openExternal(l.url)}>
               {l.label}
             </button>
