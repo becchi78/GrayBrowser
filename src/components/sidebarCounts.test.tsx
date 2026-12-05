@@ -62,8 +62,15 @@ test("レーティング: ALL=総数、★N=その件数(該当なしは 0)", as
 
   const items = screen.getAllByTestId("rating-bar-item");
   expect(pill(items[0])).toHaveTextContent("3,580");
-  expect(pill(items[1])).toHaveTextContent("0"); // ★1
-  expect(pill(items[3])).toHaveTextContent("7"); // ★3
+  expect(items[1]).toHaveTextContent(/^未設定0$/);
+  expect(pill(items[2])).toHaveTextContent("0"); // ★1
+  expect(pill(items[4])).toHaveTextContent("7"); // ★3
+});
+
+test("レーティング: 未設定=評価 0 の件数", () => {
+  const counts = { ...COUNTS, ratings: [{ rating: 0, count: 12 }] };
+  renderWithProviders(<RatingBar value={[]} onChange={() => {}} counts={counts} />);
+  expect(pill(screen.getAllByTestId("rating-bar-item")[1])).toHaveTextContent("12");
 });
 
 test("レーティング: counts が無ければピルを出さない", () => {
