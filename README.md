@@ -7,7 +7,8 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![CI](https://github.com/becchi78/GrayBrowser/actions/workflows/ci.yml/badge.svg)](https://github.com/becchi78/GrayBrowser/actions/workflows/ci.yml)
-![Version](https://img.shields.io/badge/version-0.19.3-blue.svg)
+![Version](https://img.shields.io/badge/version-1.0.0-blue.svg)
+[![X](https://img.shields.io/badge/X-%40becchi__studio-000000.svg?logo=x)](https://x.com/becchi_studio)
 
 大量のローカル動画ファイルを高速にスキャン・カタログ化し、タグ付け・レーティング・検索で整理できる、Windows向けのローカル動画管理デスクトップアプリです。
 
@@ -157,7 +158,7 @@ npm run test:e2e
 本プロジェクトはAI(Claude Code)を活用して個人開発者が開発・保守しています。継続的な開発にかかる費用を支援していただける方は、以下から寄付を受け付けています。
 
 - [GitHub Sponsors](https://github.com/sponsors/becchi78)
-- [Ko-fi](https://ko-fi.com/becchi78)
+- [Ko-fi](https://ko-fi.com/becchi78): このアプリが気に入ったら、コーヒーを1杯おごってもらえるとうれしいです。
 
 ## ライセンス
 

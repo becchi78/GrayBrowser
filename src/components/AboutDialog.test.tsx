@@ -1,11 +1,16 @@
-// AboutDialog が、開発者モードがオンのときだけ「この版の状態」を出すことを確かめる。
+// AboutDialog の「この版の状態」(開発者モードのみ)と、外部リンクを確かめる。
 import { screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { getVersion } from "@tauri-apps/api/app";
+import { invoke } from "@tauri-apps/api/core";
 import { beforeEach, expect, test, vi } from "vitest";
+import capability from "../../src-tauri/capabilities/default.json";
 import * as api from "../api";
 import { deferred, never, settle } from "../testing/async";
 import { renderWithProviders } from "../testing/render";
 import { AboutDialog } from "./AboutDialog";
+
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 
 vi.mock("../api", () => ({
   getDeveloperMode: vi.fn(),
@@ -15,6 +20,7 @@ vi.mock("../api", () => ({
 beforeEach(() => {
   vi.spyOn(console, "error").mockImplementation(() => {});
   vi.mocked(getVersion).mockResolvedValue("1.2.3");
+  vi.mocked(invoke).mockReset().mockResolvedValue(undefined);
   vi.mocked(api.getDeveloperMode).mockResolvedValue(true);
   vi.mocked(api.getReleaseStatus).mockResolvedValue("published");
 });
@@ -86,4 +92,18 @@ test("取得が終わる前に閉じても、状態更新の警告が出ない",
   await settle();
 
   expect(errorSpy).not.toHaveBeenCalled();
+});
+
+test.each([
+  ["GitHub リポジトリ", "https://github.com/becchi78/GrayBrowser"],
+  ["X (@becchi_studio)", "https://x.com/becchi_studio"],
+  ["GitHub Sponsors", "https://github.com/sponsors/becchi78"],
+  ["Ko-fi", "https://ko-fi.com/becchi78"],
+])("%s を押すと、許可リストにある URL を開く", async (name, url) => {
+  await renderDialog();
+
+  await userEvent.click(screen.getByRole("button", { name }));
+
+  expect(invoke).toHaveBeenCalledWith("plugin:opener|open_url", { url });
+  expect(JSON.stringify(capability.permissions)).toContain(JSON.stringify({ url }));
 });
