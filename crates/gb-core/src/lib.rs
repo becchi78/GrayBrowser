@@ -29,6 +29,7 @@ pub mod retry;
 pub mod scan_pipeline;
 pub mod scan_report;
 pub mod search;
+pub mod search_history;
 pub mod sort;
 pub mod stderr_tail;
 pub mod tag_layout;

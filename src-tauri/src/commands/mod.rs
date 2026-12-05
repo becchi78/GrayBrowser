@@ -18,6 +18,7 @@ pub mod reachability_cmds;
 pub mod reveal_cmds;
 pub mod scan_cmds;
 pub mod scan_report_cmds;
+pub mod search_history_cmds;
 pub mod settings_cmds;
 pub mod sidebar_cmds;
 pub mod skipped_cmds;
