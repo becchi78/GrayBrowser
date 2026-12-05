@@ -336,6 +336,87 @@ button.search-box-clear {
   opacity: 1;
 }
 
+/* 検索欄の下に、一覧へ重ねて出す履歴。絶対配置にしてヘッダーの高さを変えない。
+   幅は検索欄に合わせ、長い語は省略する。 */
+.search-history {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  right: 0;
+  z-index: 40;
+  margin-top: var(--space-1);
+  padding: var(--space-1);
+  background-color: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--menu-border);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-popover);
+}
+
+.search-history-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: min(60vh, 24em);
+  overflow-y: auto;
+}
+
+.search-history-row {
+  display: flex;
+  align-items: center;
+  border-radius: var(--radius-sm);
+}
+
+.search-history-row:hover,
+.search-history-row--active {
+  background-color: var(--hover-bg);
+}
+
+/* ヘッダーの `button` の指定と、全体の hover / active の背景指定より詳細度を
+   上げて、行の背景色だけで現在位置を示す。 */
+.search-history .search-history-button,
+.search-history .search-history-button:hover,
+.search-history .search-history-button:active {
+  padding: var(--space-1) var(--space-2);
+  border: none;
+  box-shadow: none;
+  background: transparent;
+  color: inherit;
+}
+
+.search-history .search-history-button:focus-visible {
+  outline-offset: var(--focus-ring-offset-inset);
+}
+
+.search-history .search-history-term {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: left;
+}
+
+.search-history .search-history-remove {
+  flex: none;
+}
+
+/* 区切り線は、上の hover / active の `border: none` に消されないよう、同じ状態も
+   指定する。 */
+.search-history .search-history-clear,
+.search-history .search-history-clear:hover,
+.search-history .search-history-clear:active {
+  width: 100%;
+  margin-top: var(--space-1);
+  border-top: 1px solid var(--row-border);
+  border-radius: 0;
+  text-align: left;
+}
+
+.search-history .search-history-clear:hover {
+  background: var(--hover-bg);
+}
+
 .sort-control {
   display: flex;
   align-items: center;

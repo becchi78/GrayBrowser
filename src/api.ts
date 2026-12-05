@@ -90,6 +90,12 @@ export const deleteTagGroup = (id: number) => invoke<TagLayoutItemDto[]>("delete
 export const getCollapsedTagGroups = () => invoke<number[]>("get_collapsed_tag_groups");
 export const setCollapsedTagGroups = (ids: number[]) =>
   invoke<void>("set_collapsed_tag_groups", { ids });
+export const listSearchHistory = () => invoke<string[]>("list_search_history");
+export const addSearchHistory = (term: string) =>
+  invoke<string[]>("add_search_history", { term });
+export const removeSearchHistory = (term: string) =>
+  invoke<string[]>("remove_search_history", { term });
+export const clearSearchHistory = () => invoke<void>("clear_search_history");
 export const getInfoPaneCollapsed = () => invoke<boolean>("get_info_pane_collapsed");
 export const setInfoPaneCollapsed = (collapsed: boolean) =>
   invoke<void>("set_info_pane_collapsed", { collapsed });

@@ -268,6 +268,21 @@ pub fn delete_last_view_state(conn: &Connection) -> anyhow::Result<()> {
     Ok(())
 }
 
+const SEARCH_HISTORY_KEY: &str = "search_history";
+
+/// Past search strings, newest first. See `gb_core::search_history::parse_saved`
+/// for how absent and corrupt values read.
+pub fn get_search_history(conn: &Connection) -> anyhow::Result<Vec<String>> {
+    Ok(gb_core::search_history::parse_saved(
+        get_setting(conn, SEARCH_HISTORY_KEY)?.as_deref(),
+    ))
+}
+
+pub fn set_search_history(conn: &Connection, history: &[String]) -> anyhow::Result<()> {
+    set_setting(conn, SEARCH_HISTORY_KEY, &serde_json::to_string(history)?)?;
+    Ok(())
+}
+
 const THEME_KEY: &str = "theme";
 const APPEARANCE_MODE_KEY: &str = "appearance_mode";
 
