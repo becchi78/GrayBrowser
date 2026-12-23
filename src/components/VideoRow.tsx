@@ -26,6 +26,8 @@ interface Props {
   isMultiSelected: boolean;
   onSelect: (video: VideoDto, mods: ClickModifiers) => void;
   onContextMenu: (video: VideoDto, e: MouseEvent) => void;
+  /** サムネイルから始めたドラッグ。渡すのは画像ではなく動画ファイル。 */
+  onDragStart: (video: VideoDto) => void;
 }
 
 // Every video shows exactly 6 evenly-spaced thumbnails.
@@ -51,6 +53,7 @@ export function VideoRow({
   isMultiSelected,
   onSelect,
   onContextMenu,
+  onDragStart,
 }: Props) {
   const thumbnails = useVideoThumbnails(video, thumbnailVersion, cache);
   const [rating, setRating] = useState(video.rating);
@@ -117,6 +120,11 @@ export function VideoRow({
           title={video.file_path}
           onClick={handleSelectClick}
           onDoubleClick={handlePlay}
+          onDragStart={(e) => {
+            // WebView 標準のドラッグは画像を渡してしまうので止める。
+            e.preventDefault();
+            onDragStart(video);
+          }}
         >
           {Array.from({ length: THUMBNAILS_PER_VIDEO }, (_, i) => {
             const url = thumbnails?.[i];
@@ -124,10 +132,11 @@ export function VideoRow({
               <div
                 key={i}
                 className="video-row-thumbnail-wrap"
+                draggable
                 style={{ flexBasis: thumbnailWidth, width: thumbnailWidth }}
               >
                 {url ? (
-                  <img src={url} alt={video.file_name} loading="lazy" />
+                  <img src={url} alt={video.file_name} loading="lazy" draggable={false} />
                 ) : (
                   <div
                     className={`thumbnail-placeholder thumbnail-placeholder--${placeholderState}`}

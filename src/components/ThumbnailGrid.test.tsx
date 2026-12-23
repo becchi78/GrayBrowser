@@ -16,6 +16,8 @@ vi.mock("../api", () => ({
   unregisterVideos: vi.fn(),
   assignTagsToVideos: vi.fn(),
   revealVideoInExplorer: vi.fn(),
+  copyVideoFiles: vi.fn(),
+  dragVideoFiles: vi.fn(),
   listAllTags: vi.fn(),
 }));
 
@@ -69,6 +71,14 @@ vi.mock("./VideoRow", async () => {
         onContextMenu={(e) => onContextMenu(video, e)}
       >
         <span data-testid="row-label">{video.file_name}</span>
+        <div
+          draggable
+          data-testid="row-thumbnail"
+          onDragStart={(e) => {
+            e.preventDefault();
+            props.onDragStart(video);
+          }}
+        />
         <input data-testid="row-input" />
         <textarea data-testid="row-textarea" />
         <select data-testid="row-select">
@@ -209,6 +219,8 @@ beforeEach(() => {
   vi.mocked(api.listAllTags).mockResolvedValue([]);
   vi.mocked(api.assignTagsToVideos).mockResolvedValue(undefined);
   vi.mocked(api.revealVideoInExplorer).mockResolvedValue(undefined);
+  vi.mocked(api.copyVideoFiles).mockResolvedValue({ transferred: 1, skipped: 0 });
+  vi.mocked(api.dragVideoFiles).mockResolvedValue({ transferred: 1, skipped: 0 });
 });
 
 afterEach(() => {
@@ -1385,6 +1397,123 @@ test("パスを解決できない動画では「エクスプローラーで開�
 
   expect(menuLabels()).toEqual(["タグを設定...", "パスをコピー", "登録から削除"]);
   expect(revealItem()).toBeNull();
+});
+
+// ---- 動画ファイルのコピー・切り取り・ドラッグ ----
+
+const thumbnailOf = (id: string) => within(row(id)).getByTestId("row-thumbnail");
+const pressKey = async (key: string, init: KeyboardEventInit = {}, target: Element = list()) => {
+  const notPrevented = fireEvent.keyDown(target, { key, ctrlKey: true, ...init });
+  await settle();
+  return !notPrevented;
+};
+
+test.each([
+  ["c", false],
+  ["x", true],
+])("Ctrl+%s は、選択した動画を一覧の並び順で渡す", async (key, cut) => {
+  await renderGrid();
+  fireEvent.click(row("c"));
+  fireEvent.click(row("a"), { ctrlKey: true });
+
+  expect(await pressKey(key)).toBe(true);
+
+  expect(api.copyVideoFiles).toHaveBeenCalledWith(["a", "c"], cut);
+});
+
+test("チェックボックスにフォーカスがあっても Ctrl+C は効き、入力欄では標準動作のまま", async () => {
+  await renderGrid();
+  fireEvent.click(row("a"));
+
+  expect(await pressKey("c", {}, within(row("a")).getByTestId("row-input"))).toBe(false);
+  expect(await pressKey("c", {}, within(row("a")).getByTestId("row-textarea"))).toBe(false);
+  expect(api.copyVideoFiles).not.toHaveBeenCalled();
+
+  const checkbox = document.createElement("input");
+  checkbox.type = "checkbox";
+  row("a").appendChild(checkbox);
+  expect(await pressKey("c", {}, checkbox)).toBe(true);
+  expect(api.copyVideoFiles).toHaveBeenCalledWith(["a"], false);
+  checkbox.remove();
+});
+
+test("文字列を選択中の Ctrl+C / Ctrl+X は標準動作のまま", async () => {
+  await renderGrid();
+  fireEvent.click(row("a"));
+  window.getSelection()?.selectAllChildren(within(row("a")).getByTestId("row-label"));
+
+  expect(await pressKey("c")).toBe(false);
+  expect(await pressKey("x")).toBe(false);
+
+  expect(api.copyVideoFiles).not.toHaveBeenCalled();
+  window.getSelection()?.removeAllRanges();
+});
+
+test("サムネイルを押すと、前に選んだ文字列の選択を外し、ドラッグは妨げない", async () => {
+  await renderGrid();
+  window.getSelection()?.selectAllChildren(within(row("a")).getByTestId("row-label"));
+
+  const notPrevented = fireEvent.mouseDown(thumbnailOf("a"), { shiftKey: true });
+
+  expect(notPrevented).toBe(true);
+  expect(window.getSelection()?.toString()).toBe("");
+});
+
+test("選択がないときや Ctrl+Shift+C では何もしない", async () => {
+  await renderGrid();
+  expect(await pressKey("c")).toBe(false);
+  fireEvent.click(row("a"));
+  expect(await pressKey("C", { shiftKey: true })).toBe(false);
+  expect(api.copyVideoFiles).not.toHaveBeenCalled();
+});
+
+test("選択中の行からのドラッグは、選択した動画すべてを渡す", async () => {
+  await renderGrid();
+  fireEvent.click(row("b"));
+  fireEvent.click(row("a"), { ctrlKey: true });
+
+  const notPrevented = fireEvent.dragStart(thumbnailOf("a"));
+  await settle();
+
+  expect(notPrevented).toBe(false);
+  expect(api.dragVideoFiles).toHaveBeenCalledWith(["a", "b"]);
+});
+
+test("選択外の行からのドラッグは、その行だけを選択して渡す", async () => {
+  await renderGrid();
+  fireEvent.click(row("a"));
+
+  fireEvent.dragStart(thumbnailOf("c"));
+  await settle();
+
+  expect(api.dragVideoFiles).toHaveBeenCalledWith(["c"]);
+  expect(selectedIds()).toEqual(["c"]);
+});
+
+test.each([
+  [{ transferred: 1, skipped: 2 }, "2 件はオフラインなどのため除外しました"],
+  [{ transferred: 0, skipped: 1 }, "コピーできるファイルがありません"],
+])("除外した件数を表示する(%o)", async (result, message) => {
+  vi.mocked(api.copyVideoFiles).mockResolvedValue(result);
+  await renderGrid();
+  fireEvent.click(row("a"));
+
+  await pressKey("c");
+
+  expect(screen.getByTestId("path-action-error")).toHaveTextContent(message);
+});
+
+test("ドラッグに失敗したら、理由を表示する", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  vi.mocked(api.dragVideoFiles).mockRejectedValue("shell failed");
+  await renderGrid();
+
+  fireEvent.dragStart(thumbnailOf("a"));
+  await settle();
+
+  expect(screen.getByTestId("path-action-error")).toHaveTextContent(
+    "ファイルをドラッグできませんでした: shell failed",
+  );
 });
 
 // ---- テーマの切り替え ----

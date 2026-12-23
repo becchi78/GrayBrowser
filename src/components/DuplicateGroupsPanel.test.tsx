@@ -16,6 +16,7 @@ vi.mock("../api", () => ({
   listDuplicateGroups: vi.fn(),
   playVideo: vi.fn(),
   revealVideoInExplorer: vi.fn(),
+  dragVideoFiles: vi.fn(),
   refreshDuplicateGroups: vi.fn(),
 }));
 
@@ -55,6 +56,7 @@ beforeEach(() => {
   vi.mocked(api.getThumbnails).mockResolvedValue(null);
   vi.mocked(api.playVideo).mockResolvedValue(undefined);
   vi.mocked(api.revealVideoInExplorer).mockResolvedValue(undefined);
+  vi.mocked(api.dragVideoFiles).mockResolvedValue({ transferred: 1, skipped: 0 });
 });
 
 async function emit(groups: DuplicateGroup[]) {
@@ -880,6 +882,21 @@ test("種別のラベルを出し、未確認の候補にだけ注記を出す",
   expect(
     headers.map((h) => h.querySelector(".duplicate-group-kind-note")?.textContent ?? null),
   ).toEqual([null, null, null, "NAS に接続できないため、内容が同じか確認できません"]);
+});
+
+// ---- 動画ファイルのドラッグ ----
+
+test("サムネイルからドラッグすると、その動画だけを渡し、除外は行に表示する", async () => {
+  vi.mocked(api.dragVideoFiles).mockResolvedValue({ transferred: 0, skipped: 1 });
+  await renderPanel();
+  const thumb = row("b").querySelector(".duplicate-group-member-thumb") as HTMLElement;
+  expect(thumb).toHaveAttribute("draggable", "true");
+
+  expect(fireEvent.dragStart(thumb)).toBe(false);
+  await settle();
+
+  expect(api.dragVideoFiles).toHaveBeenCalledWith(["b"]);
+  expect(row("b")).toHaveTextContent("ドラッグできるファイルがありません");
 });
 
 // ---- 右クリックのメニュー(パスのコピー・エクスプローラーで開く) ----

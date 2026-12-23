@@ -15,6 +15,7 @@ import type { SortDirection, SortField, VideoDto } from "../types";
 import { useHasNoWatchFolders } from "../useHasNoWatchFolders";
 import { useJumpToPercent } from "../useJumpToPercent";
 import { useListSelection } from "../useListSelection";
+import { usePathActions } from "../usePathActions";
 import { useUnregisterVideos } from "../useUnregisterVideos";
 import { useVideoList } from "../useVideoList";
 import { VideoListOverlays, type VideoListMenu } from "./VideoListOverlays";
@@ -77,7 +78,8 @@ export function ThumbnailGrid({
   const { videos, catalogVersion } = useVideoList(query, refreshKey, (rows) =>
     selection.prune(rows),
   );
-  const selection = useListSelection(videos, onSelectionCountChange, parentRef);
+  const pathActions = usePathActions();
+  const selection = useListSelection(videos, onSelectionCountChange, parentRef, pathActions.copyFiles);
   const clearSelection = selection.clear;
 
   // A selection must never silently apply to rows the user can no longer
@@ -178,6 +180,12 @@ export function ThumbnailGrid({
     setMenu({ x: e.clientX, y: e.clientY, ids });
   }
 
+  // 選択外の行からドラッグしたら、その行だけを選択して渡す。
+  function handleDragStart(video: VideoDto) {
+    const ids = new Set(selection.selectForContextMenu(video.id));
+    pathActions.dragFiles(selection.orderedSelectedIds(ids));
+  }
+
   const closeMenu = useCallback(() => setMenu(null), []);
 
   const cache = thumbnailCache.current;
@@ -187,6 +195,7 @@ export function ThumbnailGrid({
   // メニューと確認ダイアログは一覧の空表示と共通で描画する。
   const overlays = (
     <VideoListOverlays
+      pathActions={pathActions}
       menu={menu}
       videos={videos}
       onCloseMenu={closeMenu}
@@ -265,6 +274,7 @@ export function ThumbnailGrid({
                   isMultiSelected={selection.multiSelected && selection.selectedIds.has(video.id)}
                   onSelect={selection.handleSelect}
                   onContextMenu={handleContextMenu}
+                  onDragStart={handleDragStart}
                 />
               </div>
             );

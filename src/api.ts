@@ -13,6 +13,7 @@ import type {
   FolderLayoutItemRef,
   DuplicateGroup,
   FfmpegStatusDto,
+  FileTransferOutcome,
   GenerationFailuresDto,
   LibraryCounts,
   LinkCandidateDto,
@@ -257,6 +258,10 @@ export const getThumbnailProgress = () => invoke<ThumbnailProgress>("get_thumbna
 export const playVideo = (filePath: string) => invoke<void>("play_video", { filePath });
 export const revealVideoInExplorer = (videoId: string) =>
   invoke<void>("reveal_video_in_explorer", { videoId });
+export const copyVideoFiles = (videoIds: string[], cut: boolean) =>
+  invoke<FileTransferOutcome>("copy_video_files", { videoIds, cut });
+export const dragVideoFiles = (videoIds: string[]) =>
+  invoke<FileTransferOutcome>("drag_video_files", { videoIds });
 export const pickWbFile = () => invoke<string | null>("pick_wb_file");
 export const pickWbThumbnailFolder = () => invoke<string | null>("pick_wb_thumbnail_folder");
 export const startWbImport = (

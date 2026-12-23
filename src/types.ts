@@ -278,3 +278,10 @@ export interface LibraryCounts {
   /** Only ratings that at least one video has; 0 is "unrated". */
   ratings: { rating: number; count: number }[];
 }
+
+/** 動画ファイルをコピー・ドラッグした結果。 */
+export interface FileTransferOutcome {
+  transferred: number;
+  /** オフラインなどで、渡すファイルがなく除外した件数。 */
+  skipped: number;
+}

@@ -9,6 +9,7 @@ pub mod db_tools;
 pub mod dedup;
 pub mod diagnostics;
 pub mod file_delete_policy;
+pub mod file_transfer;
 pub mod filename_validation;
 pub mod folder_layout;
 pub mod hash;

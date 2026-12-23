@@ -92,6 +92,7 @@ async function renderRow({
 } = {}) {
   const onSelect = vi.fn();
   const onContextMenu = vi.fn();
+  const onDragStart = vi.fn();
   let current: RowProps = {
     video: video(),
     thumbnailVersion: 0,
@@ -102,7 +103,7 @@ async function renderRow({
     ...overrides,
   };
   const ui = (p: RowProps) => (
-    <VideoRow {...p} cache={cache} onSelect={onSelect} onContextMenu={onContextMenu} />
+    <VideoRow {...p} cache={cache} onSelect={onSelect} onContextMenu={onContextMenu} onDragStart={onDragStart} />
   );
   const view = renderWithProviders(ui(current), { unreachableFolders });
   // 初回描画の直後(取得が終わる前)の状態を確かめたいテストのために、settle の前に返す
@@ -114,7 +115,7 @@ async function renderRow({
     view.rerender(ui(current));
     await settle();
   };
-  return { ...view, cache, onSelect, onContextMenu, update, firstImgs };
+  return { ...view, cache, onSelect, onContextMenu, onDragStart, update, firstImgs };
 }
 
 const row = () => screen.getByTestId("video-row");
@@ -715,4 +716,25 @@ test("チェックボックスの操作では再生を始めない", async () =>
   await user.dblClick(screen.getByTestId("video-row-check"));
 
   expect(api.playVideo).not.toHaveBeenCalled();
+});
+
+// ---- ドラッグ ----
+
+test("サムネイル領域からドラッグすると、標準の画像ドラッグを止めて通知する", async () => {
+  const { onDragStart } = await renderRow();
+  const area = screen.getByTestId("video-row-thumbnails");
+  const images = area.querySelectorAll("img");
+  expect(images.length).toBeGreaterThan(0);
+  images.forEach((img) => expect(img).toHaveAttribute("draggable", "false"));
+  const wrap = images[0].parentElement as HTMLElement;
+  expect(wrap).toHaveAttribute("draggable", "true");
+
+  expect(fireEvent.dragStart(wrap)).toBe(false);
+
+  expect(onDragStart).toHaveBeenCalledWith(expect.objectContaining({ id: "a" }));
+});
+
+test("ファイル名のラベルはドラッグ対象にしない", async () => {
+  await renderRow();
+  expect(screen.getByTestId("video-row-filename").closest('[draggable="true"]')).toBeNull();
 });
