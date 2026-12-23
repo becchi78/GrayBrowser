@@ -83,8 +83,12 @@ pub struct DragImage {
 /// A thumbnail without any alpha is treated as opaque, not invisible.
 pub fn place_above_pointer(thumbnail: &[u8], width: usize, gap: usize) -> DragImage {
     let mut pixels = thumbnail.to_vec();
-    if pixels.chunks_exact(4).all(|p| p[3] == 0) {
-        pixels.chunks_exact_mut(4).for_each(|p| p[3] = 0xff);
+    if pixels.as_chunks::<4>().0.iter().all(|p| p[3] == 0) {
+        pixels
+            .as_chunks_mut::<4>()
+            .0
+            .iter_mut()
+            .for_each(|p| p[3] = 0xff);
     }
     let gap = gap.max(1);
     let height = thumbnail.len() / (width * 4).max(1) + gap;
@@ -110,8 +114,10 @@ mod tests {
 
     fn decode_list(bytes: &[u8]) -> Vec<String> {
         let units: Vec<u16> = bytes[20..]
-            .chunks_exact(2)
-            .map(|c| u16::from_le_bytes([c[0], c[1]]))
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|c| u16::from_le_bytes(*c))
             .collect();
         assert_eq!(units.last(), Some(&0));
         units[..units.len() - 1]
