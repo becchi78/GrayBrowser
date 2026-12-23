@@ -15,16 +15,18 @@ import {
   type ClickModifiers,
   type SelectionState,
 } from "./lib/multiSelect";
-import { isTextEntryTarget } from "./lib/textEntryTarget";
+import { isTextEditTarget, isTextEntryTarget } from "./lib/textEntryTarget";
 import type { VideoDto } from "./types";
 
 // 一覧の複数選択(クリック・Ctrl/⌘/Shift のクリック・Ctrl/⌘+A・Esc、取り直しで
 // 消えた行の整理、件数の通知)。listRef はキー操作を受ける一覧のスクロール要素で、
-// 修飾キー付きのクリックでフォーカスを移す。
+// 修飾キー付きのクリックでフォーカスを移す。onTransfer は Ctrl/⌘+C(cut=false)と
+// Ctrl/⌘+X(cut=true)で、選択中の id を一覧の並び順で受け取る。
 export function useListSelection(
   videos: VideoDto[],
   onSelectionCountChange: (count: number) => void,
   listRef: RefObject<HTMLDivElement | null>,
+  onTransfer: (videoIds: string[], cut: boolean) => void,
 ) {
   // Selection only highlights rows (via the CSS classes VideoRow applies
   // itself). Held by id so rows scrolled out of the virtualizer's window stay
@@ -59,14 +61,32 @@ export function useListSelection(
     setSelection((prev) => clickSelect(prev, orderedIds, video.id, mods));
   }
 
-  // 右クリックした行に合わせて選択を決め、メニューの対象にする id を返す。
+  // 右クリックやドラッグを始めた行に合わせて選択を決め、操作の対象にする id を返す。
   function selectForContextMenu(videoId: string): string[] {
     const next = selectionForContextMenu(selection, videoId);
     setSelection(next);
     return [...next.ids];
   }
 
+  function orderedSelectedIds(ids: ReadonlySet<string>): string[] {
+    return videos.filter((v) => ids.has(v.id)).map((v) => v.id);
+  }
+
+  // 文字列を選択しているとき(ファイル名のコピーなど)と文字の入力欄では、標準の
+  // コピー・切り取りを残す。チェックボックスには標準の動作がないので対象にする。
+  function handleTransferKey(e: KeyboardEvent<HTMLDivElement>) {
+    const key = e.key.toLowerCase();
+    if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || e.repeat) return;
+    if (key !== "c" && key !== "x") return;
+    if (isTextEditTarget(e.target) || window.getSelection()?.toString()) return;
+    const ids = orderedSelectedIds(selection.ids);
+    if (ids.length === 0) return;
+    e.preventDefault();
+    onTransfer(ids, key === "x");
+  }
+
   function handleKeyDown(e: KeyboardEvent<HTMLDivElement>) {
+    handleTransferKey(e);
     if (isTextEntryTarget(e.target)) return;
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "a") {
       e.preventDefault();
@@ -80,6 +100,13 @@ export function useListSelection(
   // preventDefault also suppresses the focus change, and the keyboard
   // shortcuts need the list focused, so focus it by hand.
   function handleMouseDown(e: MouseEvent<HTMLDivElement>) {
+    // ドラッグできる領域では preventDefault するとドラッグが始まらない
+    // (Shift+ドラッグの移動ができなくなる)。代わりに文字列の選択を外し、
+    // Ctrl/⌘+C が前に選んだ文字列ではなく選択中の動画に効くようにする。
+    if (e.target instanceof Element && e.target.closest('[draggable="true"]')) {
+      if (e.button === 0) window.getSelection()?.removeAllRanges();
+      return;
+    }
     if (!(e.ctrlKey || e.metaKey || e.shiftKey)) return;
     if (e.target instanceof Element && e.target.closest("input, textarea, select, button, a")) {
       return;
@@ -95,6 +122,7 @@ export function useListSelection(
     clear,
     handleSelect,
     selectForContextMenu,
+    orderedSelectedIds,
     handleKeyDown,
     handleMouseDown,
   };

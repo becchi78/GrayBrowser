@@ -9,6 +9,7 @@ pub mod ffmpeg;
 pub mod file_probe;
 pub mod file_rename;
 pub mod file_revealer;
+pub mod file_transfer;
 pub mod folder_probe;
 pub mod log_source;
 pub mod path_existence;

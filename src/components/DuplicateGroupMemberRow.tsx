@@ -83,9 +83,15 @@ export function DuplicateGroupMemberRow({
       <div
         className="duplicate-group-member-thumb"
         onDoubleClick={isOffline || busy ? undefined : handlePlay}
+        draggable={!busy}
+        onDragStart={(e) => {
+          // WebView 標準のドラッグは画像を渡してしまうので止める。
+          e.preventDefault();
+          if (!busy) pathActions.dragFiles([member.video_id]);
+        }}
       >
         {dataUrl ? (
-          <img src={dataUrl} alt={member.file_name} loading="lazy" />
+          <img src={dataUrl} alt={member.file_name} loading="lazy" draggable={false} />
         ) : (
           <div className="thumbnail-placeholder">
             {isOffline ? "オフライン" : "サムネイルなし"}

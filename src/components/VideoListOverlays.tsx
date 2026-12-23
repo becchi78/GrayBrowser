@@ -5,7 +5,7 @@ import { isPathUnreachable } from "../lib/reachability";
 import { buildPathMenuItems, type PathMenuTarget } from "../lib/videoPathMenu";
 import { useUnreachableFolders } from "../reachabilityContext";
 import type { VideoDto } from "../types";
-import { usePathActions } from "../usePathActions";
+import type { usePathActions } from "../usePathActions";
 
 /** 右クリックで開くメニューの位置(viewport 座標)と、操作の対象にする動画。 */
 export interface VideoListMenu {
@@ -15,6 +15,8 @@ export interface VideoListMenu {
 }
 
 interface Props {
+  /** パスの操作の実行と、そのエラー表示。一覧のドラッグ・キー操作と共有する。 */
+  pathActions: ReturnType<typeof usePathActions>;
   /** null のときメニューは閉じている。 */
   menu: VideoListMenu | null;
   /** メニューの ids から file_path や状態を引くための、いま表示中の一覧。 */
@@ -39,6 +41,7 @@ interface Props {
 // 一覧の上に重ねて出す、行の右クリックメニュー・一括付与のダイアログ・
 // 登録から削除の確認。
 export function VideoListOverlays({
+  pathActions,
   menu,
   videos,
   onCloseMenu,
@@ -54,7 +57,6 @@ export function VideoListOverlays({
   onCancelUnregister,
 }: Props) {
   const unreachableFolders = useUnreachableFolders();
-  const pathActions = usePathActions();
 
   // メニューを開いた時点の ids のうち、今の一覧にある動画だけが対象。
   const byId = new Map(videos.map((v) => [v.id, v]));

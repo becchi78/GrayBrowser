@@ -129,6 +129,8 @@ pub fn run() {
             commands::thumbnail_cmds::get_thumbnail_progress,
             commands::player_cmds::play_video,
             commands::reveal_cmds::reveal_video_in_explorer,
+            commands::file_transfer_cmds::copy_video_files,
+            commands::file_transfer_cmds::drag_video_files,
             commands::tag_cmds::assign_tag,
             commands::tag_cmds::assign_tags_to_videos,
             commands::tag_cmds::remove_tag,

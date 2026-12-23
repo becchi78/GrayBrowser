@@ -1,9 +1,11 @@
 import { useState } from "react";
-import { revealVideoInExplorer } from "./api";
+import { copyVideoFiles, dragVideoFiles, revealVideoInExplorer } from "./api";
 import { errorText } from "./lib/errorText";
+import type { FileTransferOutcome } from "./types";
 
-// 右クリックメニューの「パスをコピー」「エクスプローラーで開く」の実行。失敗の
-// 理由は error に残し、次の操作で消す(表示のしかたは呼び出し側)。
+// 右クリックメニューの「パスをコピー」「エクスプローラーで開く」と、動画ファイル
+// そのもののコピー・切り取り・ドラッグの実行。失敗の理由や除外した件数は error に
+// 残し、次の操作で消す(表示のしかたは呼び出し側)。
 export function usePathActions() {
   const [error, setError] = useState<string | null>(null);
 
@@ -27,5 +29,29 @@ export function usePathActions() {
     }
   }
 
-  return { error, copyPath, reveal, clearError: () => setError(null) };
+  async function transferFiles(
+    action: () => Promise<FileTransferOutcome>,
+    verb: string,
+  ) {
+    setError(null);
+    try {
+      const { transferred, skipped } = await action();
+      if (skipped === 0) return;
+      setError(
+        transferred === 0
+          ? `${verb}できるファイルがありません(オフラインなどの ${skipped} 件を除外しました)`
+          : `${skipped} 件はオフラインなどのため除外しました`,
+      );
+    } catch (e) {
+      console.error(e);
+      setError(`ファイルを${verb}できませんでした: ${errorText(e)}`);
+    }
+  }
+
+  const copyFiles = (videoIds: string[], cut: boolean) =>
+    transferFiles(() => copyVideoFiles(videoIds, cut), cut ? "切り取り" : "コピー");
+  const dragFiles = (videoIds: string[]) =>
+    transferFiles(() => dragVideoFiles(videoIds), "ドラッグ");
+
+  return { error, copyPath, reveal, copyFiles, dragFiles, clearError: () => setError(null) };
 }
