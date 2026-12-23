@@ -67,9 +67,9 @@ flexi_logger = "0.31.9"
 notify = "7"
 trash = "5.2.6"
 windows-sys = { version = "0.59", features = ["Win32_Storage_FileSystem", "Win32_System_WindowsProgramming", "Win32_Foundation", "Win32_System_Console", "Win32_System_Com", "Win32_System_SystemInformation", "Win32_System_Diagnostics_Debug"] }
-# Clipboard file lists and shell drag and drop. Same minor version as the one tauri uses, so its
+# Clipboard file lists and shell drag and drop (with its drag image). Same minor version as the one tauri uses, so its
 # window handle type can be passed through.
-windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_DataExchange", "Win32_System_Memory", "Win32_System_Ole", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_UI_WindowsAndMessaging"] }
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_DataExchange", "Win32_System_Memory", "Win32_System_Ole", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_UI_WindowsAndMessaging"] }
 # zip feature off: we ship the raw NSIS exe (createUpdaterArtifacts), and the zip crate it pulls in carries known advisories.
 tauri-plugin-updater = { version = "2.14.0", default-features = false, features = ["rustls-tls", "system-proxy"] }
 # Same TLS setup as the updater (rustls without a bundled provider, system proxy), so the release-list lookup

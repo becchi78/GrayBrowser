@@ -5,15 +5,20 @@
 //! receivers of a file list do not accept that form.
 
 use std::mem::ManuallyDrop;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use gb_core::file_transfer::build_dropfiles;
+use gb_core::file_transfer::{build_dropfiles, place_above_pointer, DragImage};
 use gb_core::ports::file_transfer::{FileTransfer, TransferError, TransferKind};
 use windows::core::{w, HSTRING};
-use windows::Win32::Foundation::{GlobalFree, HANDLE, HGLOBAL, HWND};
+use windows::Win32::Foundation::{GlobalFree, COLORREF, HANDLE, HGLOBAL, HWND, POINT, SIZE};
+use windows::Win32::Graphics::Gdi::{
+    CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GetDIBits, GetObjectW, BITMAP,
+    BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS, HBITMAP,
+};
 use windows::Win32::System::Com::{
-    IDataObject, DVASPECT_CONTENT, FORMATETC, STGMEDIUM, STGMEDIUM_0, TYMED_HGLOBAL,
+    CoCreateInstance, IDataObject, CLSCTX_INPROC_SERVER, DVASPECT_CONTENT, FORMATETC, STGMEDIUM,
+    STGMEDIUM_0, TYMED_HGLOBAL,
 };
 use windows::Win32::System::DataExchange::{
     CloseClipboard, EmptyClipboard, OpenClipboard, RegisterClipboardFormatW, SetClipboardData,
@@ -22,10 +27,13 @@ use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM
 use windows::Win32::System::Ole::{
     OleInitialize, OleUninitialize, CF_HDROP, DROPEFFECT, DROPEFFECT_COPY, DROPEFFECT_MOVE,
 };
+use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON, VK_RBUTTON};
 use windows::Win32::UI::Shell::Common::ITEMIDLIST;
 use windows::Win32::UI::Shell::{
-    BHID_DataObject, ILFree, SHCreateShellItemArrayFromIDLists, SHDoDragDrop, SHParseDisplayName,
+    BHID_DataObject, CLSID_DragDropHelper, IDragSourceHelper2, ILFree, IShellItemImageFactory,
+    SHCreateItemFromParsingName, SHCreateShellItemArrayFromIDLists, SHDoDragDrop,
+    SHParseDisplayName, DSH_ALLOWDROPDESCRIPTIONTEXT, SHDRAGIMAGE, SIIGBF_RESIZETOFIT,
 };
 use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_SWAPBUTTON};
 
@@ -245,6 +253,127 @@ fn set_preferred_effect(data: &IDataObject, effect: DROPEFFECT) -> windows::core
     Ok(())
 }
 
+/// Longest side of the dragged thumbnail and its distance from the pointer, at
+/// 96 DPI.
+const DRAG_IMAGE_SIZE: u32 = 96;
+const DRAG_IMAGE_GAP: u32 = 8;
+
+fn bitmap_header(width: i32, height: i32) -> BITMAPINFO {
+    BITMAPINFO {
+        bmiHeader: BITMAPINFOHEADER {
+            biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+            biWidth: width,
+            // Negative: rows run from top to bottom.
+            biHeight: -height,
+            biPlanes: 1,
+            biBitCount: 32,
+            ..Default::default()
+        },
+        ..Default::default()
+    }
+}
+
+struct Bitmap(HBITMAP);
+
+impl Drop for Bitmap {
+    fn drop(&mut self) {
+        // SAFETY: owned by us; ownership is given up with `mem::forget`.
+        unsafe {
+            let _ = DeleteObject(self.0.into());
+        }
+    }
+}
+
+/// The shell's thumbnail (or icon) of `path`, as BGRA rows and their width.
+fn thumbnail_pixels(path: &Path, size: i32) -> windows::core::Result<(Vec<u8>, usize)> {
+    // SAFETY: the bitmap is owned by us, and the buffer handed to `GetDIBits`
+    // holds exactly the 32-bit rows described by the header.
+    unsafe {
+        let factory: IShellItemImageFactory =
+            SHCreateItemFromParsingName(&HSTRING::from(path), None)?;
+        let source = Bitmap(factory.GetImage(SIZE { cx: size, cy: size }, SIIGBF_RESIZETOFIT)?);
+        let mut info = BITMAP::default();
+        let info_len = std::mem::size_of::<BITMAP>() as i32;
+        if GetObjectW(source.0.into(), info_len, Some((&raw mut info).cast())) == 0 {
+            return Err(windows::core::Error::from_thread());
+        }
+        let (width, height) = (info.bmWidth, info.bmHeight.abs());
+        let mut pixels = vec![0u8; width as usize * height as usize * 4];
+        let mut header = bitmap_header(width, height);
+        let dc = CreateCompatibleDC(None);
+        let lines = GetDIBits(
+            dc,
+            source.0,
+            0,
+            height as u32,
+            Some(pixels.as_mut_ptr().cast()),
+            &mut header,
+            DIB_RGB_COLORS,
+        );
+        let _ = DeleteDC(dc);
+        if lines != height {
+            return Err(windows::core::Error::from_thread());
+        }
+        Ok((pixels, width as usize))
+    }
+}
+
+fn create_bitmap(image: &DragImage) -> windows::core::Result<Bitmap> {
+    let header = bitmap_header(image.width as i32, image.height as i32);
+    let mut bits = std::ptr::null_mut();
+    // SAFETY: the section has room for exactly `image.pixels`.
+    unsafe {
+        let bitmap = Bitmap(CreateDIBSection(
+            None,
+            &header,
+            DIB_RGB_COLORS,
+            &mut bits,
+            None,
+            0,
+        )?);
+        std::ptr::copy_nonoverlapping(image.pixels.as_ptr(), bits.cast(), image.pixels.len());
+        Ok(bitmap)
+    }
+}
+
+/// Replaces the shell's default drag image, which covers the pointer and the
+/// copy/move badge, with one that sits above the pointer, and lets targets
+/// show a description such as the destination folder next to it.
+fn set_drag_image(data: &IDataObject, first_file: &Path, dpi: u32) -> windows::core::Result<()> {
+    // A DPI of 0 means the window handle was not accepted.
+    let dpi = if dpi == 0 { 96 } else { dpi };
+    let scaled = |value: u32| value * dpi / 96;
+    let (pixels, width) = thumbnail_pixels(first_file, scaled(DRAG_IMAGE_SIZE) as i32)?;
+    let image = place_above_pointer(&pixels, width, scaled(DRAG_IMAGE_GAP) as usize);
+    let bitmap = create_bitmap(&image)?;
+    let drag_image = SHDRAGIMAGE {
+        sizeDragImage: SIZE {
+            cx: image.width as i32,
+            cy: image.height as i32,
+        },
+        ptOffset: POINT {
+            x: image.cursor.0 as i32,
+            y: image.cursor.1 as i32,
+        },
+        hbmpDragImage: bitmap.0,
+        // No color key: transparency comes from the alpha channel.
+        crColorKey: COLORREF(u32::MAX),
+    };
+    // SAFETY: COM is initialized on this thread. The helper takes over the
+    // bitmap only when it succeeds.
+    unsafe {
+        let helper: IDragSourceHelper2 =
+            CoCreateInstance(&CLSID_DragDropHelper, None, CLSCTX_INPROC_SERVER)?;
+        // Has to precede the initialization of the image.
+        if let Err(e) = helper.SetFlags(DSH_ALLOWDROPDESCRIPTIONTEXT.0 as u32) {
+            log::warn!("failed to enable drop descriptions: {e}");
+        }
+        helper.InitializeFromBitmap(&drag_image, data)?;
+    }
+    std::mem::forget(bitmap);
+    Ok(())
+}
+
 fn primary_button_is_down() -> bool {
     // SAFETY: plain queries of input state. `GetAsyncKeyState` reports
     // physical buttons, so swapped buttons have to be accounted for.
@@ -278,6 +407,14 @@ impl Drop for Ole {
 fn drag(owner: HWND, paths: &[PathBuf]) -> windows::core::Result<()> {
     let _ole = Ole::initialize()?;
     let data = create_data_object(paths)?;
+    if let Some(first) = paths.first() {
+        // SAFETY: a plain query about the app's own window.
+        let dpi = unsafe { GetDpiForWindow(owner) };
+        // The drag works without it, so a failure only changes its look.
+        if let Err(e) = set_drag_image(&data, first, dpi) {
+            log::warn!("failed to set the drag image: {e}");
+        }
+    }
     // The request reaches this thread after the gesture started. If the button
     // is already up, a drag started now would drop wherever the pointer is.
     if !primary_button_is_down() {
@@ -372,6 +509,38 @@ mod tests {
             let _ = GlobalUnlock(medium.u.hGlobal);
             ReleaseStgMedium(&mut medium);
             assert_eq!(value, DROPEFFECT_COPY.0);
+        }
+    }
+
+    #[test]
+    fn data_object_carries_a_drag_image_placed_above_the_pointer() {
+        let _ole = Ole::initialize().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("a.mp4");
+        std::fs::write(&file, b"x").unwrap();
+        let data = create_data_object(std::slice::from_ref(&file)).unwrap();
+
+        set_drag_image(&data, &file, 96).unwrap();
+
+        // SAFETY: the name is a NUL-terminated literal; the medium is an
+        // HGLOBAL that starts with the image size and the pointer offset.
+        unsafe {
+            let format = FORMATETC {
+                cfFormat: RegisterClipboardFormatW(w!("DragImageBits")) as u16,
+                ptd: std::ptr::null_mut(),
+                dwAspect: DVASPECT_CONTENT.0,
+                lindex: -1,
+                tymed: TYMED_HGLOBAL.0 as u32,
+            };
+            let mut medium = data.GetData(&format).expect("DragImageBits");
+            let [width, height, x, y] = GlobalLock(medium.u.hGlobal)
+                .cast::<[i32; 4]>()
+                .read_unaligned();
+            let _ = GlobalUnlock(medium.u.hGlobal);
+            ReleaseStgMedium(&mut medium);
+            assert!(width > 0 && width <= 96, "width {width}");
+            assert!(height > 8 && height <= 104, "height {height}");
+            assert_eq!((x, y), (width / 2, height - 1));
         }
     }
 }

@@ -1,5 +1,5 @@
-//! Which registered videos can be handed to another application, and the
-//! memory layout of the clipboard's file list.
+//! Which registered videos can be handed to another application, the memory
+//! layout of the clipboard's file list, and the layout of the drag image.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -64,6 +64,37 @@ pub fn build_dropfiles<S: AsRef<str>>(paths: &[S]) -> Vec<u8> {
     }
     bytes.extend_from_slice(&0u16.to_le_bytes());
     bytes
+}
+
+/// The picture that follows the pointer during a drag.
+#[derive(Debug, PartialEq, Eq)]
+pub struct DragImage {
+    /// Premultiplied BGRA, rows from top to bottom.
+    pub pixels: Vec<u8>,
+    pub width: usize,
+    pub height: usize,
+    /// The pointer's position inside the image.
+    pub cursor: (usize, usize),
+}
+
+/// Puts `thumbnail` (BGRA, top to bottom) above the pointer, centred, with
+/// `gap` transparent rows between them, so that the pointer and the copy/move
+/// badge that the system draws below and to the right of it stay readable.
+/// A thumbnail without any alpha is treated as opaque, not invisible.
+pub fn place_above_pointer(thumbnail: &[u8], width: usize, gap: usize) -> DragImage {
+    let mut pixels = thumbnail.to_vec();
+    if pixels.chunks_exact(4).all(|p| p[3] == 0) {
+        pixels.chunks_exact_mut(4).for_each(|p| p[3] = 0xff);
+    }
+    let gap = gap.max(1);
+    let height = thumbnail.len() / (width * 4).max(1) + gap;
+    pixels.resize(width * height * 4, 0);
+    DragImage {
+        pixels,
+        width,
+        height,
+        cursor: (width / 2, height - 1),
+    }
 }
 
 #[cfg(test)]
@@ -155,5 +186,29 @@ mod tests {
             long,
         ];
         assert_eq!(decode_list(&build_dropfiles(&paths)), paths);
+    }
+
+    #[test]
+    fn drag_image_keeps_the_thumbnail_above_the_pointer() {
+        let thumbnail = [10, 20, 30, 255, 40, 50, 60, 128];
+        let image = place_above_pointer(&thumbnail, 2, 3);
+        assert_eq!((image.width, image.height), (2, 4));
+        assert_eq!(image.cursor, (1, 3));
+        assert_eq!(&image.pixels[..8], &thumbnail);
+        assert!(image.pixels[8..].iter().all(|&b| b == 0));
+    }
+
+    #[test]
+    fn drag_image_without_alpha_is_made_opaque() {
+        let image = place_above_pointer(&[1, 2, 3, 0, 4, 5, 6, 0], 1, 1);
+        assert_eq!(&image.pixels[..8], &[1, 2, 3, 255, 4, 5, 6, 255]);
+        assert_eq!(&image.pixels[8..], &[0; 4]);
+    }
+
+    #[test]
+    fn drag_image_leaves_at_least_one_row_for_the_pointer() {
+        let image = place_above_pointer(&[1, 2, 3, 255], 1, 0);
+        assert_eq!(image.height, 2);
+        assert_eq!(image.cursor, (0, 1));
     }
 }
