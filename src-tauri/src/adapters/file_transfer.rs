@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use gb_core::file_transfer::{build_dropfiles, place_above_pointer, DragImage};
 use gb_core::ports::file_transfer::{FileTransfer, TransferError, TransferKind};
-use windows::core::{w, HSTRING};
+use windows::core::{w, Interface, HSTRING};
 use windows::Win32::Foundation::{GlobalFree, COLORREF, HANDLE, HGLOBAL, HWND, POINT, SIZE};
 use windows::Win32::Graphics::Gdi::{
     CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GetDIBits, GetObjectW, BITMAP,
@@ -31,9 +31,10 @@ use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON, VK_RBUTTON};
 use windows::Win32::UI::Shell::Common::ITEMIDLIST;
 use windows::Win32::UI::Shell::{
-    BHID_DataObject, CLSID_DragDropHelper, IDragSourceHelper2, ILFree, IShellItemImageFactory,
-    SHCreateItemFromParsingName, SHCreateShellItemArrayFromIDLists, SHDoDragDrop,
-    SHParseDisplayName, DSH_ALLOWDROPDESCRIPTIONTEXT, SHDRAGIMAGE, SIIGBF_RESIZETOFIT,
+    BHID_DataObject, CLSID_DragDropHelper, IDataObjectAsyncCapability, IDragSourceHelper2, ILFree,
+    IShellItemImageFactory, SHCreateItemFromParsingName, SHCreateShellItemArrayFromIDLists,
+    SHCreateThreadRef, SHDoDragDrop, SHGetThreadRef, SHParseDisplayName, SHSetThreadRef,
+    DSH_ALLOWDROPDESCRIPTIONTEXT, SHDRAGIMAGE, SIIGBF_RESIZETOFIT,
 };
 use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_SWAPBUTTON};
 
@@ -217,16 +218,54 @@ impl Drop for ItemIdLists {
     }
 }
 
+/// Gives the calling thread a thread reference unless it already has one.
+/// Without it the shell data object ignores a request for asynchronous mode,
+/// and the drop target copies or moves the files while the drag call, and with
+/// it the UI thread, is still blocked.
+fn ensure_thread_ref() -> windows::core::Result<()> {
+    // SAFETY: the shell keeps using the counter and the reference without
+    // owning either, so both are leaked. That happens once per thread, and the
+    // thread that drags lives as long as the process.
+    unsafe {
+        if SHGetThreadRef().is_ok() {
+            return Ok(());
+        }
+        let count: &'static mut i32 = Box::leak(Box::new(0));
+        let mut reference = None;
+        SHCreateThreadRef(count, &mut reference)?;
+        SHSetThreadRef(reference.as_ref())?;
+        std::mem::forget(reference);
+    }
+    Ok(())
+}
+
+/// Lets the drop target transfer the files after the drag call has returned.
+fn enable_async_mode(data: &IDataObject) -> windows::core::Result<()> {
+    // SAFETY: a plain call on a live data object.
+    unsafe {
+        data.cast::<IDataObjectAsyncCapability>()?
+            .SetAsyncMode(true)
+    }
+}
+
 /// The shell's own data object for the files, built from a shell item array so
 /// that one object can hold files from different folders and drives.
 /// (`SHCreateDataObject` with desktop-relative ID lists offers no `CF_HDROP`.)
 fn create_data_object(paths: &[PathBuf]) -> windows::core::Result<IDataObject> {
+    // Has to precede the creation of the data object. A failure only leaves
+    // the app unresponsive during the transfer, so the drag still goes ahead.
+    if let Err(e) = ensure_thread_ref() {
+        log::warn!("failed to set a thread reference: {e}");
+    }
     let lists = ItemIdLists::parse(paths)?;
     // SAFETY: the lists stay alive for the call, which copies them.
     let data: IDataObject = unsafe {
         SHCreateShellItemArrayFromIDLists(&lists.0)?.BindToHandler(None, &BHID_DataObject)?
     };
     set_preferred_effect(&data, DROPEFFECT_COPY)?;
+    if let Err(e) = enable_async_mode(&data) {
+        log::warn!("failed to enable asynchronous transfer: {e}");
+    }
     Ok(data)
 }
 
@@ -510,6 +549,25 @@ mod tests {
             ReleaseStgMedium(&mut medium);
             assert_eq!(value, DROPEFFECT_COPY.0);
         }
+    }
+
+    #[test]
+    fn data_object_lets_the_target_transfer_in_the_background() {
+        let _ole = Ole::initialize().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("a.mp4");
+        std::fs::write(&file, b"x").unwrap();
+
+        let data = create_data_object(&[file]).unwrap();
+
+        // SAFETY: a plain query on a live data object.
+        let asynchronous = unsafe {
+            data.cast::<IDataObjectAsyncCapability>()
+                .unwrap()
+                .GetAsyncMode()
+                .unwrap()
+        };
+        assert!(asynchronous.as_bool());
     }
 
     #[test]
