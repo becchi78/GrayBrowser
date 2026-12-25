@@ -2,7 +2,7 @@
 //! app-layer-integrity-guaranteed tag functions -- no additional
 //! business logic lives here beyond DTO mapping and error stringification.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tauri::State;
 
 use crate::db::{queries, Db};
@@ -229,6 +229,44 @@ pub fn move_tag_layout_item(
         .map_err(|e| e.to_string())
 }
 
+/// A tag or group named by the UI as the item to move in front of.
+#[derive(Deserialize)]
+pub struct TagItemRefDto {
+    kind: String,
+    id: i64,
+}
+
+/// Moves a tag or group to the drop position: into the group `group_id` (none =
+/// top level), in front of `before` (none = at the end).
+#[tauri::command]
+pub fn move_tag_layout_item_to(
+    db: State<Db>,
+    kind: String,
+    id: i64,
+    group_id: Option<i64>,
+    before: Option<TagItemRefDto>,
+) -> Result<Vec<TagLayoutItemDto>, String> {
+    let mut conn = db.writer.lock().unwrap();
+    move_to(&mut conn, &kind, id, group_id, before)
+}
+
+fn move_to(
+    conn: &mut rusqlite::Connection,
+    kind: &str,
+    id: i64,
+    group_id: Option<i64>,
+    before: Option<TagItemRefDto>,
+) -> Result<Vec<TagLayoutItemDto>, String> {
+    let parse = |kind: &str, id: i64| {
+        gb_core::tag_layout::ItemRef::parse(kind, id).ok_or_else(|| format!("unknown kind: {kind}"))
+    };
+    let item = parse(kind, id)?;
+    let before = before.map(|b| parse(&b.kind, b.id)).transpose()?;
+    queries::move_tag_layout_item_to(conn, item, group_id, before)
+        .map(layout_dto)
+        .map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 pub fn create_tag_group(db: State<Db>, name: String) -> Result<Vec<TagLayoutItemDto>, String> {
     let mut conn = db.writer.lock().unwrap();
@@ -281,6 +319,54 @@ mod tests {
             name: name.to_string(),
             video_count,
         }
+    }
+
+    #[test]
+    fn move_to_saves_the_drop_position_and_rejects_unknown_kinds() {
+        let (_dir, db) = crate::db::test_support::init_temp_db();
+        let mut conn = db.writer.lock().unwrap();
+        queries::create_tag_group(&mut conn, "g").unwrap();
+        conn.execute("INSERT INTO tags (name) VALUES ('a'), ('b')", [])
+            .unwrap();
+        let tag_id = |name: &str| -> i64 {
+            conn.query_row("SELECT id FROM tags WHERE name = ?1", [name], |r| r.get(0))
+                .unwrap()
+        };
+        let group: i64 = conn
+            .query_row("SELECT id FROM tag_groups", [], |r| r.get(0))
+            .unwrap();
+        let (a, b) = (tag_id("a"), tag_id("b"));
+        let before = |kind: &str, id| {
+            Some(TagItemRefDto {
+                kind: kind.into(),
+                id,
+            })
+        };
+        let json = |rows: Vec<TagLayoutItemDto>| serde_json::to_value(rows).unwrap();
+        let tag =
+            |id: i64, name: &str| serde_json::json!({"id": id, "name": name, "video_count": 0});
+
+        move_to(&mut conn, "tag", a, Some(group), None).unwrap();
+        // Against the name order, so that only the saved order can produce it.
+        let moved = move_to(&mut conn, "tag", b, Some(group), before("tag", a)).unwrap();
+        let expected = serde_json::json!([
+            {"kind": "group", "id": group, "name": "g", "tags": [tag(b, "b"), tag(a, "a")]},
+        ]);
+        assert_eq!(json(moved), expected);
+
+        assert!(move_to(&mut conn, "video", a, None, None).is_err());
+        assert!(move_to(&mut conn, "tag", a, None, before("video", 1)).is_err());
+        let stored = queries::get_tag_layout(&db.read_pool).unwrap();
+        assert_eq!(json(layout_dto(stored)), expected);
+
+        let moved = move_to(&mut conn, "tag", a, None, before("group", group)).unwrap();
+        assert_eq!(
+            json(moved),
+            serde_json::json!([
+                {"kind": "tag", "id": a, "name": "a", "video_count": 0},
+                {"kind": "group", "id": group, "name": "g", "tags": [tag(b, "b")]},
+            ])
+        );
     }
 
     /// The frontend types mirror this exact shape.

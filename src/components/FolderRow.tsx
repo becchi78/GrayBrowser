@@ -1,6 +1,11 @@
+import { dragRowClass } from "../lib/dragReorder";
 import { TrashIcon } from "./SidebarIcons";
 
 interface Props {
+  /** 指定すると、行を掴んで移せる。 */
+  dragKey?: string;
+  /** この行を含むまとまりをドラッグ中。 */
+  dragged?: boolean;
   path: string;
   /** グループの中の行か(字下げする)。 */
   grouped: boolean;
@@ -29,6 +34,8 @@ interface Props {
 // フォルダ管理ダイアログの1行。通常の表示と、パスの編集中の表示を描く。
 // 状態は持たず、値と操作はすべて呼び出し側から受け取る。
 export function FolderRow({
+  dragKey,
+  dragged,
   path,
   grouped,
   isFirst,
@@ -50,7 +57,12 @@ export function FolderRow({
 }: Props) {
   return (
     <li
-      className={grouped ? "folder-row folder-row--grouped" : "folder-row"}
+      className={dragRowClass(
+        grouped ? "folder-row folder-row--grouped" : "folder-row",
+        dragKey,
+        dragged,
+      )}
+      data-drag-key={dragKey}
       data-testid="folder-row"
     >
       {editing ? (

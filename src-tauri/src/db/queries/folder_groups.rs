@@ -99,12 +99,41 @@ pub fn move_folder_layout_item(
     direction: Direction,
 ) -> anyhow::Result<Vec<FolderLayoutItem>> {
     edit_layout(conn, |_, folders, layout| {
-        let item = match item {
-            FolderItemRef::Folder(path) => folder_layout::folder_ref(folders, path),
-            FolderItemRef::Group(id) => Some(ItemRef::Group(*id)),
-        };
+        let item = item_ref(folders, item);
         Ok(item.and_then(|item| tag_layout::move_item(&layout, item, direction)))
     })
+}
+
+/// Moves a folder or group into `group` (`None` = top level), in front of
+/// `before` (`None` = at the end). Nothing changes when either of them is no
+/// longer registered.
+pub fn move_folder_layout_item_to(
+    conn: &mut Connection,
+    item: &FolderItemRef,
+    group: Option<i64>,
+    before: Option<&FolderItemRef>,
+) -> anyhow::Result<Vec<FolderLayoutItem>> {
+    edit_layout(conn, |_, folders, layout| {
+        let Some(item) = item_ref(folders, item) else {
+            return Ok(None);
+        };
+        // An unresolvable `before` must not fall back to "at the end".
+        let before = match before {
+            None => None,
+            Some(before) => match item_ref(folders, before) {
+                Some(before) => Some(before),
+                None => return Ok(None),
+            },
+        };
+        Ok(tag_layout::move_item_to(&layout, item, group, before))
+    })
+}
+
+fn item_ref(folders: &[String], item: &FolderItemRef) -> Option<ItemRef> {
+    match item {
+        FolderItemRef::Folder(path) => folder_layout::folder_ref(folders, path),
+        FolderItemRef::Group(id) => Some(ItemRef::Group(*id)),
+    }
 }
 
 /// Creates an empty group at the top of the list.

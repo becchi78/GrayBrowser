@@ -6,6 +6,7 @@ import {
   getFolderLayout,
   listWatchCheckDisabledFolders,
   moveFolderLayoutItem,
+  moveFolderLayoutItemTo,
   pickWatchFolders,
   removeWatchFolder,
   renameFolderGroup,
@@ -175,6 +176,23 @@ export function useWatchFolders(open: boolean, onChanged: () => void) {
     setReordering(true);
     try {
       setLayout(await moveFolderLayoutItem(item, direction));
+      onChanged();
+    } catch (e) {
+      setOrderCheckError(errorText(e));
+    } finally {
+      setReordering(false);
+    }
+  }
+
+  async function handleDrop(
+    item: FolderLayoutItemRef,
+    groupId: number | null,
+    before: FolderLayoutItemRef | null,
+  ) {
+    setOrderCheckError(null);
+    setReordering(true);
+    try {
+      setLayout(await moveFolderLayoutItemTo(item, groupId, before));
       onChanged();
     } catch (e) {
       setOrderCheckError(errorText(e));
@@ -376,6 +394,7 @@ export function useWatchFolders(open: boolean, onChanged: () => void) {
     handleAdd,
     handleScan,
     handleMove,
+    handleDrop,
     handleToggleCheck,
     creating,
     createValue,

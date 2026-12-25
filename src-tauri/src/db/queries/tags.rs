@@ -503,6 +503,22 @@ pub fn move_tag_layout_item(
     })
 }
 
+/// Moves a tag or group into `group` (`None` = top level), in front of
+/// `before` (`None` = at the end). A request that no longer matches the stored
+/// layout changes nothing and the current layout is returned.
+pub fn move_tag_layout_item_to(
+    conn: &mut Connection,
+    item: gb_core::tag_layout::ItemRef,
+    group: Option<i64>,
+    before: Option<gb_core::tag_layout::ItemRef>,
+) -> Result<Vec<LayoutItemRow>, TagMutationError> {
+    edit_layout(conn, |_, layout| {
+        Ok(gb_core::tag_layout::move_item_to(
+            &layout, item, group, before,
+        ))
+    })
+}
+
 /// Creates an empty group at the top of the list. The name is normalized like
 /// a tag name and must be unique.
 pub fn create_tag_group(

@@ -1794,6 +1794,48 @@ button.search-box-clear {
   margin-top: var(--space-2);
 }
 
+/* 掴んで移せる行(フォルダ管理とタグの編集)。行の文字はドラッグの邪魔になるので
+   選択させない。 */
+.drag-row {
+  cursor: grab;
+  user-select: none;
+}
+
+.drag-row .folder-row-check {
+  cursor: default;
+}
+
+.drag-row--dragged {
+  opacity: var(--opacity-muted);
+}
+
+body.is-row-dragging,
+body.is-row-dragging * {
+  cursor: grabbing !important;
+  user-select: none;
+}
+
+/* 挿入位置の線。ダイアログ(z-index 50)より手前に、画面の座標で置く。
+   グループに入る位置は、中の行と同じだけ字下げする。 */
+.drag-indicator {
+  position: fixed;
+  z-index: 55;
+  height: 2px;
+  margin-top: -1px;
+  pointer-events: none;
+}
+
+.drag-indicator::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background-color: var(--accent);
+}
+
+.drag-indicator--grouped::after {
+  left: var(--space-4);
+}
+
 .folder-dialog-empty {
   opacity: var(--opacity-muted);
   margin: 0;

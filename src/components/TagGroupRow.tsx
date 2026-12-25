@@ -1,6 +1,11 @@
+import { dragRowClass } from "../lib/dragReorder";
 import { TagGroupIcon, TrashIcon } from "./SidebarIcons";
 
 interface Props {
+  /** 指定すると、行を掴んで移せる。 */
+  dragKey?: string;
+  /** この行を含むまとまりをドラッグ中。 */
+  dragged?: boolean;
   name: string;
   disableUp: boolean;
   disableDown: boolean;
@@ -22,6 +27,8 @@ interface Props {
 
 // タグの編集画面とフォルダ管理の、グループ見出し1行。状態は持たず、値と操作は呼び出し側から受け取る。
 export function TagGroupRow({
+  dragKey,
+  dragged,
   name,
   disableUp,
   disableDown,
@@ -38,7 +45,11 @@ export function TagGroupRow({
   onCancelEdit,
 }: Props) {
   return (
-    <li className="tag-bar-edit-group-row" data-testid="tag-bar-edit-group-row">
+    <li
+      className={dragRowClass("tag-bar-edit-group-row", dragKey, dragged)}
+      data-drag-key={dragKey}
+      data-testid="tag-bar-edit-group-row"
+    >
       {editing ? (
         <div className="tag-bar-edit-group-edit">
           <div className="tag-bar-edit-input-controls">

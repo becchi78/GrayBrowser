@@ -81,6 +81,14 @@ export const deleteTag = (tagId: number) => invoke<void>("delete_tag", { tagId }
 export const getTagLayout = () => invoke<TagLayoutItemDto[]>("get_tag_layout");
 export const moveTagLayoutItem = (kind: TagLayoutKind, id: number, direction: TagMoveDirection) =>
   invoke<TagLayoutItemDto[]>("move_tag_layout_item", { kind, id, direction });
+/** `groupId` のグループ(null はグループなし)の、`before` の前(null は末尾)へ移す。 */
+export const moveTagLayoutItemTo = (
+  kind: TagLayoutKind,
+  id: number,
+  groupId: number | null,
+  before: { kind: TagLayoutKind; id: number } | null,
+) =>
+  invoke<TagLayoutItemDto[]>("move_tag_layout_item_to", { kind, id, groupId, before });
 export const createTagGroup = (name: string) =>
   invoke<TagLayoutItemDto[]>("create_tag_group", { name });
 export const renameTag = (id: number, name: string) =>
@@ -193,6 +201,13 @@ export const renameWatchFolder = (oldFolderPath: string, newFolderPath: string) 
 export const getFolderLayout = () => invoke<FolderLayoutItemDto[]>("get_folder_layout");
 export const moveFolderLayoutItem = (item: FolderLayoutItemRef, direction: "up" | "down") =>
   invoke<FolderLayoutItemDto[]>("move_folder_layout_item", { item, direction });
+/** `groupId` のグループ(null はグループなし)の、`before` の前(null は末尾)へ移す。 */
+export const moveFolderLayoutItemTo = (
+  item: FolderLayoutItemRef,
+  groupId: number | null,
+  before: FolderLayoutItemRef | null,
+) =>
+  invoke<FolderLayoutItemDto[]>("move_folder_layout_item_to", { item, groupId, before });
 export const createFolderGroup = (name: string) =>
   invoke<FolderLayoutItemDto[]>("create_folder_group", { name });
 export const renameFolderGroup = (id: number, name: string) =>

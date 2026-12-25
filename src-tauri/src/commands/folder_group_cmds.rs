@@ -79,6 +79,34 @@ pub fn move_folder_layout_item(
     ))
 }
 
+/// Moves a folder or group to the drop position: into the group `group_id`
+/// (none = top level), in front of `before` (none = at the end).
+#[tauri::command]
+pub fn move_folder_layout_item_to(
+    db: State<Db>,
+    item: FolderItemRefDto,
+    group_id: Option<i64>,
+    before: Option<FolderItemRefDto>,
+) -> Result<Vec<FolderLayoutItemDto>, String> {
+    let mut conn = db.writer.lock().unwrap();
+    move_to(&mut conn, item, group_id, before)
+}
+
+fn move_to(
+    conn: &mut rusqlite::Connection,
+    item: FolderItemRefDto,
+    group_id: Option<i64>,
+    before: Option<FolderItemRefDto>,
+) -> Result<Vec<FolderLayoutItemDto>, String> {
+    let before = before.map(queries::FolderItemRef::from);
+    layout_dto(queries::move_folder_layout_item_to(
+        conn,
+        &item.into(),
+        group_id,
+        before.as_ref(),
+    ))
+}
+
 #[tauri::command]
 pub fn create_folder_group(
     db: State<Db>,
@@ -119,6 +147,55 @@ pub fn set_collapsed_folder_groups(db: State<Db>, ids: Vec<i64>) -> Result<(), S
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn folder(path: &str) -> FolderItemRefDto {
+        FolderItemRefDto::Folder { path: path.into() }
+    }
+
+    fn show(items: Vec<FolderLayoutItemDto>) -> String {
+        items
+            .into_iter()
+            .map(|i| match i {
+                FolderLayoutItemDto::Folder { path } => path,
+                FolderLayoutItemDto::Group { folders, .. } => format!("[{}]", folders.join(",")),
+            })
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
+    #[test]
+    fn move_to_saves_the_drop_position_and_ignores_unregistered_paths() {
+        let (_dir, db) = crate::db::test_support::init_temp_db();
+        let mut conn = db.writer.lock().unwrap();
+        queries::set_watch_folders(&conn, &["a".into(), "b".into(), "c".into()]).unwrap();
+        queries::create_folder_group(&mut conn, "g").unwrap();
+        let group = match &queries::get_folder_layout(&db.read_pool).unwrap()[0] {
+            FolderLayoutItem::Group { id, .. } => *id,
+            other => panic!("expected the new group first: {other:?}"),
+        };
+
+        let moved = move_to(&mut conn, folder("c"), Some(group), None).unwrap();
+        assert_eq!(show(moved), "[c] a b");
+        let moved = move_to(&mut conn, folder("b"), None, Some(folder("a"))).unwrap();
+        assert_eq!(show(moved), "[c] b a");
+
+        // A vanished `before` is not treated as "at the end".
+        let unchanged = move_to(&mut conn, folder("b"), None, Some(folder("gone"))).unwrap();
+        assert_eq!(show(unchanged), "[c] b a");
+        let unchanged = move_to(&mut conn, folder("gone"), None, None).unwrap();
+        assert_eq!(show(unchanged), "[c] b a");
+
+        let stored = queries::get_folder_layout(&db.read_pool).unwrap();
+        assert_eq!(
+            show(stored.into_iter().map(Into::into).collect()),
+            "[c] b a"
+        );
+        assert_eq!(queries::get_watch_folders(&conn).unwrap(), ["c", "b", "a"]);
+
+        let before_group = Some(FolderItemRefDto::Group { id: group });
+        let moved = move_to(&mut conn, folder("a"), None, before_group).unwrap();
+        assert_eq!(show(moved), "a [c] b");
+    }
 
     /// The frontend types mirror these exact shapes.
     #[test]

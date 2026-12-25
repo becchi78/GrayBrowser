@@ -1,7 +1,12 @@
+import { dragRowClass } from "../lib/dragReorder";
 import type { TagWithCountDto } from "../types";
 import { TrashIcon } from "./SidebarIcons";
 
 interface Props {
+  /** 指定すると、行を掴んで移せる。 */
+  dragKey?: string;
+  /** この行を含むまとまりをドラッグ中。 */
+  dragged?: boolean;
   tag: TagWithCountDto;
   /** グループの中の行か。インデントだけが変わる。 */
   grouped: boolean;
@@ -23,6 +28,8 @@ interface Props {
 
 // タグの編集画面の、タグ1行。状態は持たず、値と操作は呼び出し側から受け取る。
 export function TagRow({
+  dragKey,
+  dragged,
   tag,
   grouped,
   disableUp,
@@ -40,7 +47,12 @@ export function TagRow({
 }: Props) {
   return (
     <li
-      className={grouped ? "tag-bar-edit-row tag-bar-edit-row--grouped" : "tag-bar-edit-row"}
+      className={dragRowClass(
+        grouped ? "tag-bar-edit-row tag-bar-edit-row--grouped" : "tag-bar-edit-row",
+        dragKey,
+        dragged,
+      )}
+      data-drag-key={dragKey}
       data-testid="tag-bar-edit-row"
     >
       {editing ? (

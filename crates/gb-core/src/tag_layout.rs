@@ -225,6 +225,75 @@ fn step(i: usize, direction: Direction, len: usize) -> Option<usize> {
     }
 }
 
+/// Moves one item to the group `group` (`None` = top level), in front of
+/// `before` (`None` = at the end). The destination is named by item rather than
+/// by index so that a list the caller read earlier cannot shift it onto a
+/// neighbour.
+///
+/// `None` when nothing would change, or the request does not make sense: an
+/// unknown item or group, a group put inside a group, or a `before` that is not
+/// directly inside the destination.
+pub fn move_item_to(
+    layout: &TagLayout,
+    item: ItemRef,
+    group: Option<i64>,
+    before: Option<ItemRef>,
+) -> Option<TagLayout> {
+    let mut items = layout.items.clone();
+    let taken = take(&mut items, item)?;
+    match group {
+        None => {
+            let at = match before {
+                None => items.len(),
+                Some(before) => items.iter().position(|x| is_item(x, before))?,
+            };
+            items.insert(at, taken);
+        }
+        Some(group_id) => {
+            let LayoutItem::Tag(tag) = taken else {
+                return None;
+            };
+            let g = items.iter_mut().find_map(|x| match x {
+                LayoutItem::Group(g) if g.id == group_id => Some(g),
+                _ => None,
+            })?;
+            let at = match before {
+                None => g.tags.len(),
+                Some(ItemRef::Tag(id)) => g.tags.iter().position(|t| t.id == id)?,
+                Some(ItemRef::Group(_)) => return None,
+            };
+            g.tags.insert(at, tag);
+        }
+    }
+    let next = TagLayout { items };
+    (next != *layout).then_some(next)
+}
+
+fn is_item(x: &LayoutItem, item: ItemRef) -> bool {
+    match (x, item) {
+        (LayoutItem::Tag(t), ItemRef::Tag(id)) => t.id == id,
+        (LayoutItem::Group(g), ItemRef::Group(id)) => g.id == id,
+        _ => false,
+    }
+}
+
+/// Removes `item` from wherever it is, including from inside a group.
+fn take(items: &mut Vec<LayoutItem>, item: ItemRef) -> Option<LayoutItem> {
+    if let Some(i) = items.iter().position(|x| is_item(x, item)) {
+        return Some(items.remove(i));
+    }
+    let ItemRef::Tag(id) = item else {
+        return None;
+    };
+    items.iter_mut().find_map(|x| match x {
+        LayoutItem::Group(g) => {
+            let i = g.tags.iter().position(|t| t.id == id)?;
+            Some(LayoutItem::Tag(g.tags.remove(i)))
+        }
+        LayoutItem::Tag(_) => None,
+    })
+}
+
 /// Dissolves a group in place: its tags become top-level tags at the group's
 /// position, in their group order. Unchanged when the group does not exist.
 pub fn remove_group(layout: &TagLayout, group_id: i64) -> TagLayout {
@@ -503,6 +572,110 @@ mod tests {
                 "G1[b] c a"
             ]
         );
+    }
+
+    fn to(
+        l: &TagLayout,
+        item: ItemRef,
+        group: Option<i64>,
+        before: Option<ItemRef>,
+    ) -> Option<String> {
+        move_item_to(l, item, group, before).map(|l| show(&l))
+    }
+
+    #[test]
+    fn move_to_places_a_tag_anywhere_at_the_top_level() {
+        let l = sample();
+        assert_eq!(
+            to(&l, tid("e"), None, Some(tid("a"))).unwrap(),
+            "e a G1[b,c] d G2[]"
+        );
+        assert_eq!(
+            to(&l, tid("a"), None, Some(ItemRef::Group(2))).unwrap(),
+            "G1[b,c] d a G2[] e"
+        );
+        assert_eq!(to(&l, tid("a"), None, None).unwrap(), "G1[b,c] d G2[] e a");
+    }
+
+    #[test]
+    fn move_to_puts_a_tag_into_a_group_including_an_empty_one() {
+        let l = sample();
+        assert_eq!(
+            to(&l, tid("e"), Some(1), Some(tid("b"))).unwrap(),
+            "a G1[e,b,c] d G2[]"
+        );
+        assert_eq!(
+            to(&l, tid("a"), Some(1), None).unwrap(),
+            "G1[b,c,a] d G2[] e"
+        );
+        assert_eq!(
+            to(&l, tid("a"), Some(2), None).unwrap(),
+            "G1[b,c] d G2[a] e"
+        );
+    }
+
+    #[test]
+    fn move_to_reorders_within_and_takes_tags_out_of_a_group() {
+        let l = sample();
+        assert_eq!(
+            to(&l, tid("c"), Some(1), Some(tid("b"))).unwrap(),
+            "a G1[c,b] d G2[] e"
+        );
+        assert_eq!(
+            to(&l, tid("b"), None, Some(tid("d"))).unwrap(),
+            "a G1[c] b d G2[] e"
+        );
+        assert_eq!(to(&l, tid("b"), None, None).unwrap(), "a G1[c] d G2[] e b");
+        assert_eq!(
+            to(&l, tid("c"), Some(2), None).unwrap(),
+            "a G1[b] d G2[c] e"
+        );
+    }
+
+    #[test]
+    fn move_to_moves_a_group_with_its_tags() {
+        let l = sample();
+        assert_eq!(
+            to(&l, ItemRef::Group(1), None, None).unwrap(),
+            "a d G2[] e G1[b,c]"
+        );
+        assert_eq!(
+            to(&l, ItemRef::Group(2), None, Some(tid("a"))).unwrap(),
+            "G2[] a G1[b,c] d e"
+        );
+    }
+
+    #[test]
+    fn move_to_the_current_position_is_nothing() {
+        let l = sample();
+        assert_eq!(to(&l, tid("a"), None, Some(ItemRef::Group(1))), None);
+        assert_eq!(to(&l, tid("e"), None, None), None);
+        assert_eq!(to(&l, tid("b"), Some(1), Some(tid("c"))), None);
+        assert_eq!(to(&l, tid("c"), Some(1), None), None);
+        assert_eq!(to(&l, ItemRef::Group(1), None, Some(tid("d"))), None);
+        // in front of itself
+        assert_eq!(to(&l, tid("a"), None, Some(tid("a"))), None);
+        assert_eq!(
+            to(&l, ItemRef::Group(1), None, Some(ItemRef::Group(1))),
+            None
+        );
+    }
+
+    #[test]
+    fn move_to_ignores_requests_that_make_no_sense() {
+        let l = sample();
+        // unknown item, group or destination
+        assert_eq!(to(&l, ItemRef::Tag(9999), None, None), None);
+        assert_eq!(to(&l, ItemRef::Group(9999), None, None), None);
+        assert_eq!(to(&l, tid("a"), Some(9999), None), None);
+        assert_eq!(to(&l, tid("a"), None, Some(ItemRef::Tag(9999))), None);
+        // a group inside a group
+        assert_eq!(to(&l, ItemRef::Group(2), Some(1), None), None);
+        assert_eq!(to(&l, ItemRef::Group(1), Some(1), None), None);
+        // `before` is not directly inside the destination
+        assert_eq!(to(&l, tid("a"), None, Some(tid("b"))), None);
+        assert_eq!(to(&l, tid("a"), Some(1), Some(tid("d"))), None);
+        assert_eq!(to(&l, tid("a"), Some(1), Some(ItemRef::Group(2))), None);
     }
 
     #[test]
