@@ -1,6 +1,8 @@
 import { Fragment } from "react";
+import { getCollapsedFolderDialogGroups, setCollapsedFolderDialogGroups } from "../api";
 import type { DragRow } from "../lib/dragReorder";
 import type { FolderLayoutItemDto, FolderLayoutItemRef } from "../types";
+import { useCollapsedGroups } from "../useCollapsedGroups";
 import { useDragReorder } from "../useDragReorder";
 import { useWatchFolders } from "../useWatchFolders";
 import { ConfirmDialog } from "./ConfirmDialog";
@@ -17,7 +19,11 @@ interface Props {
   onChanged: () => void;
 }
 
-function dragRows(layout: FolderLayoutItemDto[]): DragRow<FolderLayoutItemRef>[] {
+// 閉じたグループの中の行は、描画もせず、ドラッグの対象にもしない。
+function dragRows(
+  layout: FolderLayoutItemDto[],
+  collapsed: number[],
+): DragRow<FolderLayoutItemRef>[] {
   const folderRow = (path: string, groupId: number | null): DragRow<FolderLayoutItemRef> => ({
     key: `folder:${path}`,
     ref: { kind: "folder", path },
@@ -36,7 +42,9 @@ function dragRows(layout: FolderLayoutItemDto[]): DragRow<FolderLayoutItemRef>[]
             isGroup: true,
             groupId: item.id,
           },
-          ...item.folders.map((path) => folderRow(path, item.id)),
+          ...(collapsed.includes(item.id)
+            ? []
+            : item.folders.map((path) => folderRow(path, item.id))),
         ],
   );
 }
@@ -88,6 +96,12 @@ export function FolderDialog({ open, onClose, onChanged }: Props) {
     confirmDelete,
   } = useWatchFolders(open, onChanged);
 
+  const { collapsed, toggleGroup } = useCollapsedGroups(
+    getCollapsedFolderDialogGroups,
+    setCollapsedFolderDialogGroups,
+  );
+  const groupIds = layout.flatMap((item) => (item.kind === "group" ? [item.id] : []));
+
   const confirming = deleteTarget !== null || groupDeleteTarget !== null;
   const canDrag =
     open &&
@@ -100,7 +114,7 @@ export function FolderDialog({ open, onClose, onChanged }: Props) {
     !confirming;
   const { onPointerDown, rowProps, dragging, overlay } = useDragReorder({
     open,
-    rows: dragRows(layout),
+    rows: dragRows(layout, collapsed),
     enabled: canDrag,
     covered: confirming,
     onDrop: handleDrop,
@@ -194,12 +208,17 @@ export function FolderDialog({ open, onClose, onChanged }: Props) {
               if (item.kind === "folder") {
                 return renderFolder(item.path, false);
               }
+              const closed = collapsed.includes(item.id);
               return (
                 // 見出しと中のフォルダは、同じ平らな <ul> の兄弟の <li> にする。
                 <Fragment key={`group-${item.id}`}>
                   <TagGroupRow
                     {...rowProps(`group:${item.id}`)}
                     name={item.name}
+                    count={item.folders.length}
+                    collapsed={closed}
+                    toggleDisabled={editingPath !== null && item.folders.includes(editingPath)}
+                    onToggle={() => toggleGroup(item.id, groupIds)}
                     busy={groupBusy}
                     editing={editingGroupId === item.id}
                     editingValue={groupValue}
@@ -211,7 +230,7 @@ export function FolderDialog({ open, onClose, onChanged }: Props) {
                     onSaveEdit={saveGroupEdit}
                     onCancelEdit={cancelGroupEdit}
                   />
-                  {item.folders.map((path) => renderFolder(path, true))}
+                  {!closed && item.folders.map((path) => renderFolder(path, true))}
                 </Fragment>
               );
             })}

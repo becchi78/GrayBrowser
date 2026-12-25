@@ -129,6 +129,18 @@ pub fn set_collapsed_folder_groups(db: State<Db>, ids: Vec<i64>) -> Result<(), S
     queries::set_collapsed_folder_groups(&conn, &ids).map_err(|e| e.to_string())
 }
 
+#[tauri::command]
+pub fn get_collapsed_folder_dialog_groups(db: State<Db>) -> Result<Vec<i64>, String> {
+    let conn = db.read_pool.get().map_err(|e| e.to_string())?;
+    queries::get_collapsed_folder_dialog_groups(&conn).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn set_collapsed_folder_dialog_groups(db: State<Db>, ids: Vec<i64>) -> Result<(), String> {
+    let conn = db.writer.lock().unwrap();
+    queries::set_collapsed_folder_dialog_groups(&conn, &ids).map_err(|e| e.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -31,6 +31,10 @@ import { hasUndismissibleModal } from "../undismissibleModals";
 // 各ダイアログが開いた直後や、確かめる操作の途中で呼ぶ関数だけをフェイクにする。
 // api.ts 全体を差し替えるのは、未モックの関数が実 IPC に触れて例外になるのを避けるため。
 vi.mock("../api", () => ({
+  getCollapsedFolderDialogGroups: vi.fn(),
+  setCollapsedFolderDialogGroups: vi.fn(),
+  getCollapsedTagDialogGroups: vi.fn(),
+  setCollapsedTagDialogGroups: vi.fn(),
   getNasPollIntervalMinutes: vi.fn(),
   getUpdateCheckOnStartup: vi.fn(),
   getRestoreViewStateEnabled: vi.fn(),
@@ -69,6 +73,10 @@ vi.mock("../events", () => ({
 }));
 
 beforeEach(() => {
+  vi.mocked(api.getCollapsedFolderDialogGroups).mockResolvedValue([]);
+  vi.mocked(api.setCollapsedFolderDialogGroups).mockResolvedValue(undefined);
+  vi.mocked(api.getCollapsedTagDialogGroups).mockResolvedValue([]);
+  vi.mocked(api.setCollapsedTagDialogGroups).mockResolvedValue(undefined);
   vi.mocked(getVersion).mockResolvedValue("1.2.3");
   vi.mocked(api.getNasPollIntervalMinutes).mockResolvedValue(5);
   vi.mocked(api.getUpdateCheckOnStartup).mockResolvedValue(true);

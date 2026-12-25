@@ -235,6 +235,46 @@ pub fn set_collapsed_folder_groups(conn: &Connection, ids: &[i64]) -> anyhow::Re
     Ok(())
 }
 
+// 編集画面(タグの編集・フォルダ管理)の開閉は、左ペインとは別に覚える。編集のために
+// 閉じても、ふだんの絞り込みの見え方は変えない。
+const TAG_DIALOG_GROUPS_COLLAPSED_KEY: &str = "tag_dialog_groups_collapsed";
+
+/// Ids of the tag groups collapsed in the tag edit dialog, with the same
+/// fallback as `get_collapsed_tag_groups`.
+pub fn get_collapsed_tag_dialog_groups(conn: &Connection) -> anyhow::Result<Vec<i64>> {
+    Ok(get_setting(conn, TAG_DIALOG_GROUPS_COLLAPSED_KEY)?
+        .and_then(|raw| serde_json::from_str(&raw).ok())
+        .unwrap_or_default())
+}
+
+pub fn set_collapsed_tag_dialog_groups(conn: &Connection, ids: &[i64]) -> anyhow::Result<()> {
+    set_setting(
+        conn,
+        TAG_DIALOG_GROUPS_COLLAPSED_KEY,
+        &serde_json::to_string(&gb_core::tags::dedup_keep_first(ids))?,
+    )?;
+    Ok(())
+}
+
+const FOLDER_DIALOG_GROUPS_COLLAPSED_KEY: &str = "folder_dialog_groups_collapsed";
+
+/// Ids of the folder groups collapsed in the folder management dialog, with the
+/// same fallback as `get_collapsed_tag_groups`.
+pub fn get_collapsed_folder_dialog_groups(conn: &Connection) -> anyhow::Result<Vec<i64>> {
+    Ok(get_setting(conn, FOLDER_DIALOG_GROUPS_COLLAPSED_KEY)?
+        .and_then(|raw| serde_json::from_str(&raw).ok())
+        .unwrap_or_default())
+}
+
+pub fn set_collapsed_folder_dialog_groups(conn: &Connection, ids: &[i64]) -> anyhow::Result<()> {
+    set_setting(
+        conn,
+        FOLDER_DIALOG_GROUPS_COLLAPSED_KEY,
+        &serde_json::to_string(&gb_core::tags::dedup_keep_first(ids))?,
+    )?;
+    Ok(())
+}
+
 const RESTORE_VIEW_STATE_ENABLED_KEY: &str = "restore_view_state_enabled";
 
 const LAST_VIEW_STATE_KEY: &str = "last_view_state";

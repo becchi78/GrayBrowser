@@ -156,3 +156,27 @@ describe("isUnchanged", () => {
     assert.equal(unchanged(["c", "d"], target("c", upper(3))), false);
   });
 });
+
+// 閉じたグループは、中の行を渡さない。0:a 1:G1(閉) 2:G2(閉) 3:e
+describe("closed groups", () => {
+  const closed = rows("a", "G1", "G2", "e");
+  const find = (key: string) => closed.find((r) => r.key === key)!;
+  const drop = (key: string, y: number) => findDropTarget(closed, find(key), y)!;
+  const unchanged = (key: string, y: number) =>
+    isUnchanged(closed, new Set([key]), drop(key, y));
+
+  it("appends to the group from the lower half of the heading", () => {
+    assert.deepEqual(drop("e", lower(1)), { groupId: 1, before: null, lineY: 40 });
+    assert.deepEqual(drop("a", lower(2)), { groupId: 2, before: null, lineY: 60 });
+  });
+
+  it("treats entering the group right above as a change", () => {
+    assert.equal(unchanged("e", lower(2)), false);
+    assert.equal(unchanged("a", lower(1)), false);
+  });
+
+  it("keeps the same position as unchanged", () => {
+    const target = skipMoving(closed, drop("e", upper(3)), new Set(["e"]));
+    assert.equal(isUnchanged(closed, new Set(["e"]), target), true);
+  });
+});

@@ -347,27 +347,25 @@ export function useDragReorder<R>(options: Options<R>) {
 
       const onUp = (event: PointerEvent) => {
         if (event.pointerId !== session.pointerId) return;
-        suppressNextClick();
         if (!session.active) {
           teardown();
           const moved = Math.hypot(
             event.clientX - session.startX,
             event.clientY - session.startY,
           );
-          if (session.cancelled || moved >= DRAG_THRESHOLD_PX) return;
+          const clicked = !session.cancelled && moved < DRAG_THRESHOLD_PX;
           const { rows } = optionsRef.current;
           const row = rows.find((r) => r.key === session.key);
-          if (!row) return;
+          // グループの見出しは選べない。クリックは見出し自身(開閉)へ届ける。開閉は
+          // 見た目だけの操作なので、選択は変えない。
+          if (clicked && row?.isGroup) return;
+          suppressNextClick();
+          if (!clicked || !row) return;
           listRef.current = list;
-          const { ctrl, shift } = session.modifiers;
-          // グループの見出しは選べない。ふつうに押したときは、余白と同じく解除する。
-          if (!row.isGroup) {
-            select(clickSelect(selectionRef.current, itemKeys(rows), row.key, session.modifiers));
-          } else if (!ctrl && !shift) {
-            select(clearSelection());
-          }
+          select(clickSelect(selectionRef.current, itemKeys(rows), row.key, session.modifiers));
           return;
         }
+        suppressNextClick();
         if (!session.cancelled) {
           session.x = event.clientX;
           session.y = event.clientY;

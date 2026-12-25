@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 
-// 左ペインのグループの開閉状態(閉じているグループの id)。タグとフォルダで共有する。
+// グループの開閉状態(閉じているグループの id)。左ペインと編集画面の、タグとフォルダで
+// 使う。どこに覚えるかは load / save で決まる。
 // load / save は、描画のたびに作り直されない関数を渡すこと(load は起動時に1回だけ呼ぶ)。
 export function useCollapsedGroups(
   load: () => Promise<number[]>,

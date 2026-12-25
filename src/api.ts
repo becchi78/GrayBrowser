@@ -95,6 +95,10 @@ export const deleteTagGroup = (id: number) => invoke<TagLayoutItemDto[]>("delete
 export const getCollapsedTagGroups = () => invoke<number[]>("get_collapsed_tag_groups");
 export const setCollapsedTagGroups = (ids: number[]) =>
   invoke<void>("set_collapsed_tag_groups", { ids });
+export const getCollapsedTagDialogGroups = () =>
+  invoke<number[]>("get_collapsed_tag_dialog_groups");
+export const setCollapsedTagDialogGroups = (ids: number[]) =>
+  invoke<void>("set_collapsed_tag_dialog_groups", { ids });
 export const listSearchHistory = () => invoke<string[]>("list_search_history");
 export const addSearchHistory = (term: string) =>
   invoke<string[]>("add_search_history", { term });
@@ -211,6 +215,10 @@ export const deleteFolderGroup = (id: number) =>
 export const getCollapsedFolderGroups = () => invoke<number[]>("get_collapsed_folder_groups");
 export const setCollapsedFolderGroups = (ids: number[]) =>
   invoke<void>("set_collapsed_folder_groups", { ids });
+export const getCollapsedFolderDialogGroups = () =>
+  invoke<number[]>("get_collapsed_folder_dialog_groups");
+export const setCollapsedFolderDialogGroups = (ids: number[]) =>
+  invoke<void>("set_collapsed_folder_dialog_groups", { ids });
 export const listWatchCheckDisabledFolders = () =>
   invoke<string[]>("list_watch_check_disabled_folders");
 export const setWatchFolderCheckEnabled = (folderPath: string, enabled: boolean) =>
