@@ -29,7 +29,6 @@ import type {
   TagDto,
   TagLayoutItemDto,
   TagLayoutKind,
-  TagMoveDirection,
   TagWithCountDto,
   ThumbnailProgress,
   UnmatchedThumbnailDto,
@@ -79,8 +78,13 @@ export const listTagsForVideo = (videoId: string) =>
 export const listAllTags = () => invoke<TagDto[]>("list_all_tags");
 export const deleteTag = (tagId: number) => invoke<void>("delete_tag", { tagId });
 export const getTagLayout = () => invoke<TagLayoutItemDto[]>("get_tag_layout");
-export const moveTagLayoutItem = (kind: TagLayoutKind, id: number, direction: TagMoveDirection) =>
-  invoke<TagLayoutItemDto[]>("move_tag_layout_item", { kind, id, direction });
+/** `groupId` のグループ(null はグループなし)の、`before` の前(null は末尾)へ移す。移すのは、複数の項目かグループ1つ。 */
+export const moveTagLayoutItemTo = (
+  items: { kind: TagLayoutKind; id: number }[],
+  groupId: number | null,
+  before: { kind: TagLayoutKind; id: number } | null,
+) =>
+  invoke<TagLayoutItemDto[]>("move_tag_layout_item_to", { items, groupId, before });
 export const createTagGroup = (name: string) =>
   invoke<TagLayoutItemDto[]>("create_tag_group", { name });
 export const renameTag = (id: number, name: string) =>
@@ -191,8 +195,13 @@ export const removeWatchFolder = (folderPath: string) =>
 export const renameWatchFolder = (oldFolderPath: string, newFolderPath: string) =>
   invoke<RenameWatchFolderResult>("rename_watch_folder", { oldFolderPath, newFolderPath });
 export const getFolderLayout = () => invoke<FolderLayoutItemDto[]>("get_folder_layout");
-export const moveFolderLayoutItem = (item: FolderLayoutItemRef, direction: "up" | "down") =>
-  invoke<FolderLayoutItemDto[]>("move_folder_layout_item", { item, direction });
+/** `groupId` のグループ(null はグループなし)の、`before` の前(null は末尾)へ移す。移すのは、複数の項目かグループ1つ。 */
+export const moveFolderLayoutItemTo = (
+  items: FolderLayoutItemRef[],
+  groupId: number | null,
+  before: FolderLayoutItemRef | null,
+) =>
+  invoke<FolderLayoutItemDto[]>("move_folder_layout_item_to", { items, groupId, before });
 export const createFolderGroup = (name: string) =>
   invoke<FolderLayoutItemDto[]>("create_folder_group", { name });
 export const renameFolderGroup = (id: number, name: string) =>

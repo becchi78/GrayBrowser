@@ -491,15 +491,19 @@ fn edit_layout(
     Ok(rows)
 }
 
-/// Moves a tag or group one step up or down in the visible order. At an edge
-/// (or for an unknown id) nothing changes and the current layout is returned.
-pub fn move_tag_layout_item(
+/// Moves tags, or one group, into `group` (`None` = top level), in front of
+/// `before` (`None` = at the end). A request that no longer matches the stored
+/// layout changes nothing and the current layout is returned.
+pub fn move_tag_layout_item_to(
     conn: &mut Connection,
-    item: gb_core::tag_layout::ItemRef,
-    direction: gb_core::tag_layout::Direction,
+    items: &[gb_core::tag_layout::ItemRef],
+    group: Option<i64>,
+    before: Option<gb_core::tag_layout::ItemRef>,
 ) -> Result<Vec<LayoutItemRow>, TagMutationError> {
     edit_layout(conn, |_, layout| {
-        Ok(gb_core::tag_layout::move_item(&layout, item, direction))
+        Ok(gb_core::tag_layout::move_items_to(
+            &layout, items, group, before,
+        ))
     })
 }
 

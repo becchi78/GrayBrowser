@@ -1,4 +1,7 @@
 import { Fragment } from "react";
+import type { DragRow } from "../lib/dragReorder";
+import type { FolderLayoutItemDto, FolderLayoutItemRef } from "../types";
+import { useDragReorder } from "../useDragReorder";
 import { useWatchFolders } from "../useWatchFolders";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { FolderRow } from "./FolderRow";
@@ -12,6 +15,30 @@ interface Props {
    * parent can bump its refresh key and the sidebar/grid/status bar pick it
    * up without a full remount. */
   onChanged: () => void;
+}
+
+function dragRows(layout: FolderLayoutItemDto[]): DragRow<FolderLayoutItemRef>[] {
+  const folderRow = (path: string, groupId: number | null): DragRow<FolderLayoutItemRef> => ({
+    key: `folder:${path}`,
+    ref: { kind: "folder", path },
+    label: path,
+    isGroup: false,
+    groupId,
+  });
+  return layout.flatMap((item) =>
+    item.kind === "folder"
+      ? [folderRow(item.path, null)]
+      : [
+          {
+            key: `group:${item.id}`,
+            ref: { kind: "group", id: item.id } as const,
+            label: item.name,
+            isGroup: true,
+            groupId: item.id,
+          },
+          ...item.folders.map((path) => folderRow(path, item.id)),
+        ],
+  );
 }
 
 export function FolderDialog({ open, onClose, onChanged }: Props) {
@@ -34,7 +61,7 @@ export function FolderDialog({ open, onClose, onChanged }: Props) {
     deleting,
     handleAdd,
     handleScan,
-    handleMove,
+    handleDrop,
     handleToggleCheck,
     creating,
     createValue,
@@ -61,22 +88,38 @@ export function FolderDialog({ open, onClose, onChanged }: Props) {
     confirmDelete,
   } = useWatchFolders(open, onChanged);
 
+  const confirming = deleteTarget !== null || groupDeleteTarget !== null;
+  const canDrag =
+    open &&
+    !reordering &&
+    !deleting &&
+    !savingEdit &&
+    togglingPath === null &&
+    editingPath === null &&
+    editingGroupId === null &&
+    !confirming;
+  const { onPointerDown, rowProps, dragging, overlay } = useDragReorder({
+    open,
+    rows: dragRows(layout),
+    enabled: canDrag,
+    covered: confirming,
+    onDrop: handleDrop,
+  });
+
   if (!open) {
     return null;
   }
 
-  const lastIndex = layout.length - 1;
   // パスの保存中も、グループの編集を始めさせない(編集は同時に1か所だけ)。
   const groupBusy = reordering || deleting || savingEdit;
 
-  function renderFolder(path: string, grouped: boolean, isFirst: boolean, isLast: boolean) {
+  function renderFolder(path: string, grouped: boolean) {
     return (
       <FolderRow
         key={`folder-${path}`}
+        {...rowProps(`folder:${path}`)}
         path={path}
         grouped={grouped}
-        isFirst={isFirst}
-        isLast={isLast}
         checkEnabled={!checkDisabled.includes(path)}
         reordering={reordering}
         toggling={togglingPath !== null}
@@ -84,7 +127,6 @@ export function FolderDialog({ open, onClose, onChanged }: Props) {
         editingValue={editingValue}
         editError={editError}
         savingEdit={savingEdit}
-        onMove={(direction) => handleMove({ kind: "folder", path }, direction)}
         onToggleCheck={(enabled) => handleToggleCheck(path, enabled)}
         onStartEdit={() => startEdit(path)}
         onDelete={() => openDeleteConfirm(path)}
@@ -103,7 +145,7 @@ export function FolderDialog({ open, onClose, onChanged }: Props) {
         testId="folder-dialog"
         onDismiss={onClose}
         // 登録解除の確認が開いている間は、Escape で確認だけを閉じる。
-        dismissible={deleteTarget === null && groupDeleteTarget === null}
+        dismissible={!dragging && deleteTarget === null && groupDeleteTarget === null}
       >
         <h2>フォルダ管理</h2>
         {creating && (
@@ -147,32 +189,29 @@ export function FolderDialog({ open, onClose, onChanged }: Props) {
             登録済みのフォルダはありません。
           </p>
         ) : (
-          <ul className="folder-dialog-list">
-            {layout.map((item, index) => {
+          <ul className="folder-dialog-list" onPointerDown={onPointerDown}>
+            {layout.map((item) => {
               if (item.kind === "folder") {
-                return renderFolder(item.path, false, index === 0, index === lastIndex);
+                return renderFolder(item.path, false);
               }
               return (
                 // 見出しと中のフォルダは、同じ平らな <ul> の兄弟の <li> にする。
                 <Fragment key={`group-${item.id}`}>
                   <TagGroupRow
+                    {...rowProps(`group:${item.id}`)}
                     name={item.name}
-                    disableUp={index === 0}
-                    disableDown={index === lastIndex}
                     busy={groupBusy}
                     editing={editingGroupId === item.id}
                     editingValue={groupValue}
                     editError={groupError}
                     deleteLabel="フォルダグループを削除"
-                    onMove={(direction) => handleMove({ kind: "group", id: item.id }, direction)}
                     onStartEdit={() => startGroupEdit(item.id, item.name)}
                     onDelete={() => setGroupDeleteTarget(item.id)}
                     onEditingValueChange={setGroupValue}
                     onSaveEdit={saveGroupEdit}
                     onCancelEdit={cancelGroupEdit}
                   />
-                  {/* グループの中のフォルダの ↑↓ は、端でもグループの外へ出られるので常に有効。 */}
-                  {item.folders.map((path) => renderFolder(path, true, false, false))}
+                  {item.folders.map((path) => renderFolder(path, true))}
                 </Fragment>
               );
             })}
@@ -243,6 +282,7 @@ export function FolderDialog({ open, onClose, onChanged }: Props) {
           </button>
         </div>
       </ModalShell>
+      {overlay}
 
       {/* A sibling of the ModalShell, not a child; see ModalShell for why. */}
       <ConfirmDialog

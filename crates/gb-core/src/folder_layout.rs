@@ -119,7 +119,6 @@ pub fn assignments(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tag_layout::Direction::{self, Down, Up};
 
     fn v(items: &[&str]) -> Vec<String> {
         items.iter().map(|s| s.to_string()).collect()
@@ -151,8 +150,16 @@ mod tests {
             .join(" ")
     }
 
-    fn mv(layout: &TagLayout, folders: &[String], path: &str, d: Direction) -> TagLayout {
-        tag_layout::move_item(layout, folder_ref(folders, path).unwrap(), d).unwrap()
+    fn mv(
+        layout: &TagLayout,
+        folders: &[String],
+        paths: &[&str],
+        group: Option<i64>,
+        before: Option<&str>,
+    ) -> TagLayout {
+        let at = |path: &str| folder_ref(folders, path).unwrap();
+        let moved: Vec<ItemRef> = paths.iter().map(|p| at(p)).collect();
+        tag_layout::move_items_to(layout, &moved, group, before.map(at)).unwrap()
     }
 
     #[test]
@@ -199,14 +206,10 @@ mod tests {
         let layout = tag_layout::insert_group_at_top(&layout, 1, "g");
         assert_eq!(show(&layout, &folders), "G1[] a b c");
 
-        let layout = mv(&layout, &folders, "a", Up);
-        assert_eq!(show(&layout, &folders), "G1[a] b c");
-        let layout = mv(&layout, &folders, "a", Down);
-        assert_eq!(show(&layout, &folders), "G1[] a b c");
-        let layout = mv(&layout, &folders, "b", Up);
-        assert_eq!(show(&layout, &folders), "G1[] b a c");
-        let layout = mv(&layout, &folders, "b", Up);
-        assert_eq!(show(&layout, &folders), "G1[b] a c");
+        let layout = mv(&layout, &folders, &["c", "a"], Some(1), None);
+        assert_eq!(show(&layout, &folders), "G1[a,c] b");
+        let layout = mv(&layout, &folders, &["a"], None, None);
+        assert_eq!(show(&layout, &folders), "G1[c] b a");
 
         let mut order = display_order(&layout, &folders);
         order.sort();

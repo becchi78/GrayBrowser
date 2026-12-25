@@ -49,14 +49,13 @@ export type TagLayoutItemDto =
   | { kind: "group"; id: number; name: string; tags: TagWithCountDto[] };
 
 export type TagLayoutKind = TagLayoutItemDto["kind"];
-export type TagMoveDirection = "up" | "down";
 
 /** 登録フォルダ一覧の1行。グループなしのフォルダか、中にフォルダを持つグループ。 */
 export type FolderLayoutItemDto =
   | { kind: "folder"; path: string }
   | { kind: "group"; id: number; name: string; folders: string[] };
 
-/** 移動の対象。フォルダはパスで指す。 */
+/** 移動で指す項目。フォルダはパスで指す。 */
 export type FolderLayoutItemRef = { kind: "folder"; path: string } | { kind: "group"; id: number };
 
 // Mirrors src-tauri's SortFieldParam/SortDirectionParam (serde

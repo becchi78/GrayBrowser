@@ -1,19 +1,23 @@
+import { dragRowClass } from "../lib/dragReorder";
 import type { TagWithCountDto } from "../types";
 import { TrashIcon } from "./SidebarIcons";
 
 interface Props {
+  /** 指定すると、行を掴んで移せる。 */
+  dragKey?: string;
+  /** この行を含むまとまりをドラッグ中。 */
+  dragged?: boolean;
+  /** 選択中の行。 */
+  selected?: boolean;
   tag: TagWithCountDto;
   /** グループの中の行か。インデントだけが変わる。 */
   grouped: boolean;
-  disableUp: boolean;
-  disableDown: boolean;
   /** 保存中・削除中。すべてのボタンを押せなくする。 */
   busy: boolean;
   /** この行が名前の編集中か。 */
   editing: boolean;
   editingValue: string;
   editError: string | null;
-  onMove: (direction: "up" | "down") => void;
   onStartEdit: () => void;
   onDelete: () => void;
   onEditingValueChange: (value: string) => void;
@@ -23,15 +27,15 @@ interface Props {
 
 // タグの編集画面の、タグ1行。状態は持たず、値と操作は呼び出し側から受け取る。
 export function TagRow({
+  dragKey,
+  dragged,
+  selected,
   tag,
   grouped,
-  disableUp,
-  disableDown,
   busy,
   editing,
   editingValue,
   editError,
-  onMove,
   onStartEdit,
   onDelete,
   onEditingValueChange,
@@ -40,7 +44,13 @@ export function TagRow({
 }: Props) {
   return (
     <li
-      className={grouped ? "tag-bar-edit-row tag-bar-edit-row--grouped" : "tag-bar-edit-row"}
+      className={dragRowClass(
+        grouped ? "tag-bar-edit-row tag-bar-edit-row--grouped" : "tag-bar-edit-row",
+        dragKey,
+        dragged,
+        selected,
+      )}
+      data-drag-key={dragKey}
       data-testid="tag-bar-edit-row"
     >
       {editing ? (
@@ -79,32 +89,12 @@ export function TagRow({
         </div>
       ) : (
         <>
-          <button
-            type="button"
-            className="tag-bar-edit-move-btn"
-            aria-label="上へ移動"
-            data-testid="tag-bar-edit-move-up-btn"
-            onClick={() => onMove("up")}
-            disabled={busy || disableUp}
-          >
-            ↑
-          </button>
-          <button
-            type="button"
-            className="tag-bar-edit-move-btn"
-            aria-label="下へ移動"
-            data-testid="tag-bar-edit-move-down-btn"
-            onClick={() => onMove("down")}
-            disabled={busy || disableDown}
-          >
-            ↓
-          </button>
           <span className="tag-bar-edit-row-name" title={tag.name}>
             {tag.name}
           </span>
           <button
             type="button"
-            className="tag-bar-edit-move-btn"
+            className="tag-bar-edit-rename-btn"
             aria-label="タグ名を編集"
             data-testid="tag-bar-edit-tag-edit-btn"
             onClick={onStartEdit}

@@ -5,7 +5,7 @@
 
 use anyhow::{anyhow, bail};
 use gb_core::folder_layout::{self, FolderLayoutItem, FolderPlacement};
-use gb_core::tag_layout::{self, Direction, ItemRef, TagLayout};
+use gb_core::tag_layout::{self, ItemRef, TagLayout};
 use r2d2_sqlite::SqliteConnectionManager;
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
 
@@ -91,20 +91,37 @@ fn edit_layout(
     Ok(items)
 }
 
-/// Moves a folder or group one step in the visible order. At an edge, or for
-/// something no longer registered, nothing changes.
-pub fn move_folder_layout_item(
+/// Moves folders, or one group, into `group` (`None` = top level), in front of
+/// `before` (`None` = at the end). Nothing changes when any of them is no
+/// longer registered.
+pub fn move_folder_layout_item_to(
     conn: &mut Connection,
-    item: &FolderItemRef,
-    direction: Direction,
+    items: &[FolderItemRef],
+    group: Option<i64>,
+    before: Option<&FolderItemRef>,
 ) -> anyhow::Result<Vec<FolderLayoutItem>> {
     edit_layout(conn, |_, folders, layout| {
-        let item = match item {
-            FolderItemRef::Folder(path) => folder_layout::folder_ref(folders, path),
-            FolderItemRef::Group(id) => Some(ItemRef::Group(*id)),
+        let items: Option<Vec<ItemRef>> = items.iter().map(|i| item_ref(folders, i)).collect();
+        let Some(items) = items else {
+            return Ok(None);
         };
-        Ok(item.and_then(|item| tag_layout::move_item(&layout, item, direction)))
+        // An unresolvable `before` must not fall back to "at the end".
+        let before = match before {
+            None => None,
+            Some(before) => match item_ref(folders, before) {
+                Some(before) => Some(before),
+                None => return Ok(None),
+            },
+        };
+        Ok(tag_layout::move_items_to(&layout, &items, group, before))
     })
+}
+
+fn item_ref(folders: &[String], item: &FolderItemRef) -> Option<ItemRef> {
+    match item {
+        FolderItemRef::Folder(path) => folder_layout::folder_ref(folders, path),
+        FolderItemRef::Group(id) => Some(ItemRef::Group(*id)),
+    }
 }
 
 /// Creates an empty group at the top of the list.
