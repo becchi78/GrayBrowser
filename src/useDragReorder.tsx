@@ -1,8 +1,11 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { PointerEvent as ReactPointerEvent } from "react";
 import { createPortal } from "react-dom";
-import { findDropTarget, isCurrentPosition } from "./lib/dragReorder";
+import { abbreviatePath } from "./lib/abbreviatePath";
+import { findDropTarget, isUnchanged, skipMoving } from "./lib/dragReorder";
 import type { DragRow, DropTarget, MeasuredRow } from "./lib/dragReorder";
+import { clearSelection, clickSelect, pruneSelection } from "./lib/multiSelect";
+import type { ClickModifiers, SelectionState } from "./lib/multiSelect";
 
 /** これだけ動かすまではドラッグにしない(ただの押下やクリックと区別する)。 */
 const DRAG_THRESHOLD_PX = 5;
@@ -15,6 +18,8 @@ const ABOVE_LIST_SLACK_PX = 40;
 // 行の中でも、押してもドラッグを始めない部品。
 const NO_DRAG_SELECTOR = "button, input, textarea, select, label, a";
 const BODY_CLASS = "is-row-dragging";
+/** カーソルの上に出す名前の最大の文字数。 */
+const LABEL_MAX_CHARS = 40;
 
 interface Indicator {
   top: number;
@@ -23,12 +28,25 @@ interface Indicator {
   grouped: boolean;
 }
 
+/** ドラッグ中にカーソルに付いて動く表示。 */
+interface Ghost {
+  x: number;
+  y: number;
+  label: string;
+  /** 掴んだ行のほかに、一緒に動く行の数。 */
+  others: number;
+}
+
 interface Options<R> {
+  /** 画面が開いているか。閉じたら選択を捨てる。 */
+  open: boolean;
   /** 表示順の行。行の要素には同じキーの data-drag-key を付ける。 */
   rows: DragRow<R>[];
   /** false の間はドラッグを始めない。ドラッグ中に false になれば取り消す。 */
   enabled: boolean;
-  onDrop: (item: R, groupId: number | null, before: R | null) => void;
+  /** 確認ダイアログなどが上に重なっている。その間の Escape は受け取らない。 */
+  covered: boolean;
+  onDrop: (items: R[], groupId: number | null, before: R | null) => void;
 }
 
 interface Session {
@@ -43,6 +61,9 @@ interface Session {
   active: boolean;
   /** 取り消し済み。ボタンが離されるのだけを待つ。 */
   cancelled: boolean;
+  modifiers: ClickModifiers;
+  /** ドラッグする、選択した行のキー。掴んだ行だけを動かすときは null。 */
+  selected: ReadonlySet<string> | null;
   target: DropTarget<unknown> | null;
   frame: number | null;
   detach: () => void;
@@ -84,10 +105,23 @@ function measureRows<R>(list: HTMLElement, rows: DragRow<R>[]): MeasuredRow<R>[]
   });
 }
 
+/** 掴んだ行と一緒に動く行のキー。グループは、見出しと中の行。 */
+function movingKeys<R>(session: Session, rows: DragRow<R>[]): ReadonlySet<string> {
+  const grabbed = rows.find((row) => row.key === session.key);
+  if (grabbed?.isGroup) {
+    return new Set(rows.filter((row) => row.groupId === grabbed.groupId).map((row) => row.key));
+  }
+  return session.selected ?? new Set([session.key]);
+}
+
+const itemKeys = <R,>(rows: DragRow<R>[]) =>
+  rows.filter((row) => !row.isGroup).map((row) => row.key);
+
 /**
- * 一覧の行をポインターで掴んで移す操作。`onPointerDown` を一覧の要素に付け、
- * `indicator` を描く。行を押してから離すまでの Escape はここで受け止め、ドラッグ
- * だけを取り消す。呼び出し側は `dragging` の間、背景のクリックなどでもダイアログを
+ * 一覧の行をポインターで選び、掴んで移す操作。`onPointerDown` を一覧の要素に、
+ * `rowProps` を各行に付け、`overlay` を描く。動かさずに離すと選択(クリック、Ctrl、
+ * Shift)、動かすとドラッグになる。Escape は、行を押してから離すまではドラッグの
+ * 取り消し、そうでなく選択があれば選択の解除として、ここで受け止める。呼び出し側は `dragging` の間、背景のクリックなどでもダイアログを
  * 閉じられないようにする。
  */
 export function useDragReorder<R>(options: Options<R>) {
@@ -97,7 +131,30 @@ export function useDragReorder<R>(options: Options<R>) {
   });
 
   const sessionRef = useRef<Session | null>(null);
-  const [dragKey, setDragKey] = useState<string | null>(null);
+  const [dragged, setDragged] = useState<ReadonlySet<string> | null>(null);
+  const [ghost, setGhost] = useState<Ghost | null>(null);
+  const [selection, setSelection] = useState<SelectionState>(clearSelection);
+  /** 選択を持っている一覧。余白のクリックを見分けるのに使う。 */
+  const listRef = useRef<HTMLElement | null>(null);
+
+  // 一覧の取り直しや削除で消えた行は、選択に残さない。古い選択を一度も描かないよう、
+  // 描画の途中で直す。
+  const pruned = options.open
+    ? pruneSelection(selection, itemKeys(options.rows))
+    : clearSelection();
+  if (pruned.ids.size !== selection.ids.size || pruned.anchorId !== selection.anchorId) {
+    setSelection(pruned);
+  }
+  const hasSelection = pruned.ids.size > 0;
+  const selectionRef = useRef(pruned);
+  useLayoutEffect(() => {
+    selectionRef.current = pruned;
+  });
+  /** 選択を書き換える。次の描画を待たずに、続く操作からも読めるようにする。 */
+  const select = useCallback((next: SelectionState) => {
+    selectionRef.current = next;
+    setSelection(next);
+  }, []);
   const [indicator, setIndicator] = useState<Indicator | null>(null);
 
   const show = useCallback((next: Indicator | null) => {
@@ -119,7 +176,8 @@ export function useDragReorder<R>(options: Options<R>) {
     session.frame = null;
     session.target = null;
     document.body.classList.remove(BODY_CLASS);
-    setDragKey(null);
+    setDragged(null);
+    setGhost(null);
     setIndicator(null);
   }, []);
 
@@ -147,11 +205,27 @@ export function useDragReorder<R>(options: Options<R>) {
   const update = useCallback(
     (session: Session) => {
       const { rows } = optionsRef.current;
-      const dragged = rows.find((row) => row.key === session.key);
-      if (!dragged) {
+      const grabbed = rows.find((row) => row.key === session.key);
+      if (!grabbed) {
         cancel();
         return;
       }
+      const moving = movingKeys(session, rows);
+      const next: Ghost = {
+        x: session.x,
+        y: session.y,
+        label: grabbed.label,
+        others: grabbed.isGroup ? 0 : moving.size - 1,
+      };
+      setGhost((prev) =>
+        prev &&
+        prev.x === next.x &&
+        prev.y === next.y &&
+        prev.label === next.label &&
+        prev.others === next.others
+          ? prev
+          : next,
+      );
       const list = session.list;
       const listRect = list.getBoundingClientRect();
       const { y } = session;
@@ -166,7 +240,8 @@ export function useDragReorder<R>(options: Options<R>) {
       if (y > listRect.bottom && list.scrollTop + list.clientHeight < list.scrollHeight - 1) {
         effectiveY = listRect.bottom - 1;
       }
-      let target = findDropTarget(measureRows(list, rows), dragged, effectiveY);
+      let target = findDropTarget(measureRows(list, rows), grabbed, effectiveY);
+      if (target) target = skipMoving(rows, target, moving);
       // 区切りが表示範囲の外(大きいグループの端など)なら、線を出さず、そこへは
       // 落とせないようにする。自動スクロールで見えてから狙える。
       if (target && (target.lineY < listRect.top - 1 || target.lineY > listRect.bottom + 1)) {
@@ -231,6 +306,8 @@ export function useDragReorder<R>(options: Options<R>) {
         list,
         active: false,
         cancelled: false,
+        modifiers: { ctrl: e.ctrlKey || e.metaKey, shift: e.shiftKey },
+        selected: null,
         target: null,
         frame: null,
         detach: () => {},
@@ -254,7 +331,14 @@ export function useDragReorder<R>(options: Options<R>) {
           list.setPointerCapture?.(session.pointerId);
           document.body.classList.add(BODY_CLASS);
           window.getSelection()?.removeAllRanges();
-          setDragKey(session.key);
+          // 選んでいる行を掴んだら選択ごと、そうでなければその行だけを動かす。
+          const { rows } = optionsRef.current;
+          if (selectionRef.current.ids.has(session.key)) {
+            session.selected = selectionRef.current.ids;
+          } else {
+            select(clearSelection());
+          }
+          setDragged(movingKeys(session, rows));
           autoScroll(session);
         }
         event.preventDefault();
@@ -263,11 +347,27 @@ export function useDragReorder<R>(options: Options<R>) {
 
       const onUp = (event: PointerEvent) => {
         if (event.pointerId !== session.pointerId) return;
+        suppressNextClick();
         if (!session.active) {
           teardown();
+          const moved = Math.hypot(
+            event.clientX - session.startX,
+            event.clientY - session.startY,
+          );
+          if (session.cancelled || moved >= DRAG_THRESHOLD_PX) return;
+          const { rows } = optionsRef.current;
+          const row = rows.find((r) => r.key === session.key);
+          if (!row) return;
+          listRef.current = list;
+          const { ctrl, shift } = session.modifiers;
+          // グループの見出しは選べない。ふつうに押したときは、余白と同じく解除する。
+          if (!row.isGroup) {
+            select(clickSelect(selectionRef.current, itemKeys(rows), row.key, session.modifiers));
+          } else if (!ctrl && !shift) {
+            select(clearSelection());
+          }
           return;
         }
-        suppressNextClick();
         if (!session.cancelled) {
           session.x = event.clientX;
           session.y = event.clientY;
@@ -276,10 +376,17 @@ export function useDragReorder<R>(options: Options<R>) {
         const target = session.cancelled ? null : (session.target as DropTarget<R> | null);
         teardown();
         const { rows, enabled, onDrop } = optionsRef.current;
-        const dragged = rows.find((row) => row.key === session.key);
-        if (!target || !dragged || !enabled) return;
-        if (isCurrentPosition(rows, dragged, target)) return;
-        onDrop(dragged.ref, target.groupId, target.before);
+        const grabbed = rows.find((row) => row.key === session.key);
+        if (!target || !grabbed || !enabled) return;
+        const moving = movingKeys(session, rows);
+        if (isUnchanged(rows, moving, target)) return;
+        // グループは、見出しを指せば中の行も一緒に動く。
+        const items = grabbed.isGroup ? [grabbed] : rows.filter((row) => moving.has(row.key));
+        onDrop(
+          items.map((row) => row.ref),
+          target.groupId,
+          target.before,
+        );
       };
 
       const onAbort = (event: Event) => {
@@ -287,35 +394,21 @@ export function useDragReorder<R>(options: Options<R>) {
         teardown();
       };
 
-      // ダイアログの Escape(document で受ける)より先に受けて、そちらへは渡さない。
-      // 取り消した後もボタンが離されるまでは受け止め、キーの押し続けや2度押しで
-      // ダイアログが閉じないようにする。
-      const onKeyDown = (event: KeyboardEvent) => {
-        if (event.key !== "Escape") return;
-        event.preventDefault();
-        event.stopPropagation();
-        if (session.cancelled) return;
-        session.cancelled = true;
-        if (session.active) stopVisuals(session);
-      };
-
       window.addEventListener("pointermove", onMove);
       window.addEventListener("pointerup", onUp);
       window.addEventListener("pointercancel", onAbort);
       window.addEventListener("blur", onAbort);
-      window.addEventListener("keydown", onKeyDown, true);
       list.addEventListener("lostpointercapture", onAbort);
       session.detach = () => {
         window.removeEventListener("pointermove", onMove);
         window.removeEventListener("pointerup", onUp);
         window.removeEventListener("pointercancel", onAbort);
         window.removeEventListener("blur", onAbort);
-        window.removeEventListener("keydown", onKeyDown, true);
         list.removeEventListener("lostpointercapture", onAbort);
       };
       sessionRef.current = session;
     },
-    [autoScroll, stopVisuals, teardown, update],
+    [autoScroll, select, teardown, update],
   );
 
   useEffect(() => {
@@ -324,23 +417,106 @@ export function useDragReorder<R>(options: Options<R>) {
 
   useEffect(() => teardown, [teardown]);
 
+  // ダイアログの Escape(document で受ける)より先に受けて、そちらへは渡さない。
+  /** 直前の Escape をここで受け止めた。押し続けの繰り返しも渡さない。 */
+  const heldEscapeRef = useRef(false);
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      const swallow = () => {
+        event.preventDefault();
+        event.stopPropagation();
+      };
+      const session = sessionRef.current;
+      if (session) {
+        // 取り消した後もボタンが離されるまでは受け止め、2度押しで閉じないようにする。
+        swallow();
+        heldEscapeRef.current = true;
+        if (!session.cancelled) {
+          session.cancelled = true;
+          if (session.active) stopVisuals(session);
+        }
+        return;
+      }
+      if (event.repeat && heldEscapeRef.current) {
+        swallow();
+        return;
+      }
+      heldEscapeRef.current = false;
+      // 名前の編集中も先に選択を解除する。ここで渡すと、ダイアログが閉じて入力中の
+      // 値が失われる。
+      if (!optionsRef.current.covered && selectionRef.current.ids.size > 0) {
+        swallow();
+        heldEscapeRef.current = true;
+        select(clearSelection());
+      }
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [select, stopVisuals]);
+
+  // ダイアログの中の、行でも部品でもない所を押したら、選択を解除する。
+  useEffect(() => {
+    if (!hasSelection) return;
+    const onDown = (event: PointerEvent) => {
+      const dialog = listRef.current?.closest(".dialog");
+      const target = event.target as HTMLElement;
+      if (!optionsRef.current.enabled || event.button !== 0 || !dialog?.contains(target)) return;
+      // 複数選択の途中で行を少し外しても、選択が消えないようにする。
+      if (event.ctrlKey || event.metaKey || event.shiftKey) return;
+      if (target.closest(`${NO_DRAG_SELECTOR}, [data-drag-key]`)) return;
+      // スクロールバーの操作は、余白のクリックに数えない。
+      const right = target.getBoundingClientRect().left + target.clientLeft + target.clientWidth;
+      if (target.clientWidth > 0 && event.clientX >= right) return;
+      select(clearSelection());
+    };
+    window.addEventListener("pointerdown", onDown);
+    return () => window.removeEventListener("pointerdown", onDown);
+  }, [hasSelection, select]);
+
+  const rowProps = (key: string) => ({
+    dragKey: options.enabled ? key : undefined,
+    dragged: dragged?.has(key) ?? false,
+    selected: pruned.ids.has(key),
+  });
+
   return {
     onPointerDown,
-    /** 掴んで動かしている行のキー。 */
-    dragKey,
-    dragging: dragKey !== null,
-    indicator:
-      indicator &&
-      createPortal(
-        <div
-          className={
-            indicator.grouped ? "drag-indicator drag-indicator--grouped" : "drag-indicator"
-          }
-          data-testid="drag-indicator"
-          aria-hidden="true"
-          style={{ top: indicator.top, left: indicator.left, width: indicator.width }}
-        />,
-        document.body,
-      ),
+    rowProps,
+    dragging: dragged !== null,
+    overlay: createPortal(
+      <>
+        {indicator && (
+          <div
+            className={
+              indicator.grouped ? "drag-indicator drag-indicator--grouped" : "drag-indicator"
+            }
+            data-testid="drag-indicator"
+            aria-hidden="true"
+            style={{ top: indicator.top, left: indicator.left, width: indicator.width }}
+          />
+        )}
+        {ghost && (
+          // カーソルの上に出して、下の挿入位置の線と行を隠さない。右半分では左へ
+          // 伸ばして、画面の外へはみ出さないようにする。
+          <div
+            className="drag-ghost"
+            data-testid="drag-ghost"
+            aria-hidden="true"
+            style={{
+              top: ghost.y - 12,
+              left: ghost.x,
+              transform: `translate(${ghost.x > window.innerWidth / 2 ? "-100%" : "0"}, -100%)`,
+            }}
+          >
+            <span className="drag-ghost-label">
+              {abbreviatePath(ghost.label, LABEL_MAX_CHARS)}
+            </span>
+            {ghost.others > 0 && <span>ほか {ghost.others} 件</span>}
+          </div>
+        )}
+      </>,
+      document.body,
+    ),
   };
 }

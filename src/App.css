@@ -181,13 +181,12 @@ button:not(
 }
 /* 行・リストの中に並べる小さなボタンと入力欄。詳細度は `.header-row-primary
    button` などの領域ごとの指定と同じで、それらは後ろの宣言が優先される。 */
-.tag-bar-edit-move-btn,
+.tag-bar-edit-rename-btn,
 .tag-bar-edit-delete-btn,
 .skipped-file-rename,
 .skipped-file-dismiss,
 .skipped-file-edit button,
 .skipped-file-edit-input,
-.folder-row-move-btn,
 .folder-row-edit-btn,
 .folder-row-delete-btn,
 .bulk-tag-candidate {
@@ -542,7 +541,8 @@ button.search-box-clear {
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  padding: var(--space-1) 0;
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-sm);
 }
 
 .tag-bar-edit-row-name {
@@ -556,14 +556,15 @@ button.search-box-clear {
 
 /* グループ内のタグは、グループ見出しの下にインデントして並べる。 */
 .tag-bar-edit-row--grouped {
-  padding-left: var(--space-4);
+  padding-left: calc(var(--space-4) + var(--space-2));
 }
 
 .tag-bar-edit-group-row {
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  padding: var(--space-1) 0;
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-sm);
 }
 
 .tag-bar-edit-group-icon {
@@ -1805,8 +1806,44 @@ button.search-box-clear {
   cursor: default;
 }
 
+/* 選択中の行は、動画一覧の複数選択と同じ見た目にする。 */
+.drag-row--selected {
+  background-color: var(--row-multi-selected-bg);
+  box-shadow: var(--row-multi-selected-shadow);
+}
+
+/* 掴んで動かしている行は、どれか一目で分かるようにアクセント色で塗る。 */
 .drag-row--dragged {
-  opacity: var(--opacity-muted);
+  background-color: var(--accent);
+  color: var(--accent-fg);
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+
+.drag-row--dragged .tag-bar-edit-group-icon,
+.folder-dialog .drag-row--dragged .tag-bar-edit-group-icon {
+  color: inherit;
+}
+
+/* 掴んでいるものの名前。カーソルに付いて動く。 */
+.drag-ghost {
+  position: fixed;
+  z-index: 55;
+  display: flex;
+  gap: var(--space-2);
+  max-width: 45vw;
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-sm);
+  background-color: var(--accent);
+  color: var(--accent-fg);
+  box-shadow: var(--shadow-popover);
+  font-size: var(--font-sm);
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.drag-ghost-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 body.is-row-dragging,
@@ -1841,7 +1878,7 @@ body.is-row-dragging * {
   margin: 0;
 }
 
-/* Wider than the base .dialog: each row carries ↑/↓, the path, the check
+/* Wider than the base .dialog: each row carries the path, the check
    toggle and ✎/✕, and the path column ellipsizes first. */
 .folder-dialog {
   width: min(48em, 90vw);
@@ -1868,11 +1905,12 @@ body.is-row-dragging * {
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  padding: var(--space-1) 0;
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-sm);
 }
 
 .folder-row--grouped {
-  padding-left: var(--space-4);
+  padding-left: calc(var(--space-4) + var(--space-2));
 }
 
 .folder-row-path {

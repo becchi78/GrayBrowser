@@ -63,45 +63,30 @@ pub fn get_folder_layout(db: State<Db>) -> Result<Vec<FolderLayoutItemDto>, Stri
     layout_dto(queries::get_folder_layout(&db.read_pool))
 }
 
-#[tauri::command]
-pub fn move_folder_layout_item(
-    db: State<Db>,
-    item: FolderItemRefDto,
-    direction: String,
-) -> Result<Vec<FolderLayoutItemDto>, String> {
-    let direction = gb_core::tag_layout::Direction::parse(&direction)
-        .ok_or_else(|| format!("unknown direction: {direction}"))?;
-    let mut conn = db.writer.lock().unwrap();
-    layout_dto(queries::move_folder_layout_item(
-        &mut conn,
-        &item.into(),
-        direction,
-    ))
-}
-
-/// Moves a folder or group to the drop position: into the group `group_id`
+/// Moves folders, or one group, to the drop position: into the group `group_id`
 /// (none = top level), in front of `before` (none = at the end).
 #[tauri::command]
 pub fn move_folder_layout_item_to(
     db: State<Db>,
-    item: FolderItemRefDto,
+    items: Vec<FolderItemRefDto>,
     group_id: Option<i64>,
     before: Option<FolderItemRefDto>,
 ) -> Result<Vec<FolderLayoutItemDto>, String> {
     let mut conn = db.writer.lock().unwrap();
-    move_to(&mut conn, item, group_id, before)
+    move_to(&mut conn, items, group_id, before)
 }
 
 fn move_to(
     conn: &mut rusqlite::Connection,
-    item: FolderItemRefDto,
+    items: Vec<FolderItemRefDto>,
     group_id: Option<i64>,
     before: Option<FolderItemRefDto>,
 ) -> Result<Vec<FolderLayoutItemDto>, String> {
+    let items: Vec<queries::FolderItemRef> = items.into_iter().map(Into::into).collect();
     let before = before.map(queries::FolderItemRef::from);
     layout_dto(queries::move_folder_layout_item_to(
         conn,
-        &item.into(),
+        &items,
         group_id,
         before.as_ref(),
     ))
@@ -174,15 +159,15 @@ mod tests {
             other => panic!("expected the new group first: {other:?}"),
         };
 
-        let moved = move_to(&mut conn, folder("c"), Some(group), None).unwrap();
+        let moved = move_to(&mut conn, vec![folder("c")], Some(group), None).unwrap();
         assert_eq!(show(moved), "[c] a b");
-        let moved = move_to(&mut conn, folder("b"), None, Some(folder("a"))).unwrap();
+        let moved = move_to(&mut conn, vec![folder("b")], None, Some(folder("a"))).unwrap();
         assert_eq!(show(moved), "[c] b a");
 
         // A vanished `before` is not treated as "at the end".
-        let unchanged = move_to(&mut conn, folder("b"), None, Some(folder("gone"))).unwrap();
+        let unchanged = move_to(&mut conn, vec![folder("b")], None, Some(folder("gone"))).unwrap();
         assert_eq!(show(unchanged), "[c] b a");
-        let unchanged = move_to(&mut conn, folder("gone"), None, None).unwrap();
+        let unchanged = move_to(&mut conn, vec![folder("gone")], None, None).unwrap();
         assert_eq!(show(unchanged), "[c] b a");
 
         let stored = queries::get_folder_layout(&db.read_pool).unwrap();
@@ -193,7 +178,7 @@ mod tests {
         assert_eq!(queries::get_watch_folders(&conn).unwrap(), ["c", "b", "a"]);
 
         let before_group = Some(FolderItemRefDto::Group { id: group });
-        let moved = move_to(&mut conn, folder("a"), None, before_group).unwrap();
+        let moved = move_to(&mut conn, vec![folder("a")], None, before_group).unwrap();
         assert_eq!(show(moved), "a [c] b");
     }
 

@@ -6,14 +6,14 @@ interface Props {
   dragKey?: string;
   /** この行を含むまとまりをドラッグ中。 */
   dragged?: boolean;
+  /** 選択中の行。 */
+  selected?: boolean;
   path: string;
   /** グループの中の行か(字下げする)。 */
   grouped: boolean;
-  isFirst: boolean;
-  isLast: boolean;
   /** 更新チェックが入っているか。 */
   checkEnabled: boolean;
-  /** 並べ替えやグループの保存中。すべての行の ↑/↓ と編集の開始を押せなくする。 */
+  /** 並べ替えやグループの保存中。すべての行の編集の開始を押せなくする。 */
   reordering: boolean;
   /** いずれかの行で更新チェックを切り替え中。すべての行のチェックを押せなくする。 */
   toggling: boolean;
@@ -22,7 +22,6 @@ interface Props {
   editingValue: string;
   editError: string | null;
   savingEdit: boolean;
-  onMove: (direction: "up" | "down") => void;
   onToggleCheck: (enabled: boolean) => void;
   onStartEdit: () => void;
   onDelete: () => void;
@@ -36,10 +35,9 @@ interface Props {
 export function FolderRow({
   dragKey,
   dragged,
+  selected,
   path,
   grouped,
-  isFirst,
-  isLast,
   checkEnabled,
   reordering,
   toggling,
@@ -47,7 +45,6 @@ export function FolderRow({
   editingValue,
   editError,
   savingEdit,
-  onMove,
   onToggleCheck,
   onStartEdit,
   onDelete,
@@ -61,6 +58,7 @@ export function FolderRow({
         grouped ? "folder-row folder-row--grouped" : "folder-row",
         dragKey,
         dragged,
+        selected,
       )}
       data-drag-key={dragKey}
       data-testid="folder-row"
@@ -103,26 +101,6 @@ export function FolderRow({
         </div>
       ) : (
         <>
-          <button
-            type="button"
-            className="folder-row-move-btn"
-            data-testid="folder-row-move-up-btn"
-            aria-label="上へ移動"
-            onClick={() => onMove("up")}
-            disabled={isFirst || reordering}
-          >
-            ↑
-          </button>
-          <button
-            type="button"
-            className="folder-row-move-btn"
-            data-testid="folder-row-move-down-btn"
-            aria-label="下へ移動"
-            onClick={() => onMove("down")}
-            disabled={isLast || reordering}
-          >
-            ↓
-          </button>
           <span
             className="folder-row-path"
             data-testid="folder-row-path"

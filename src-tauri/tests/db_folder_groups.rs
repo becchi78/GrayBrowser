@@ -6,7 +6,6 @@ mod common;
 
 use common::init_temp_db;
 use gb_core::folder_layout::FolderLayoutItem;
-use gb_core::tag_layout::Direction;
 use graybrowser_lib::db::queries::{self, FolderItemRef};
 use graybrowser_lib::db::Db;
 
@@ -49,16 +48,27 @@ fn create(db: &Db, name: &str) -> Result<String, String> {
         .map_err(|e| e.to_string())
 }
 
-fn mv(db: &Db, item: FolderItemRef, d: Direction) -> String {
-    show(&queries::move_folder_layout_item(&mut db.writer.lock().unwrap(), &item, d).unwrap())
+fn folder(path: &str) -> FolderItemRef {
+    FolderItemRef::Folder(path.into())
 }
 
-fn up(db: &Db, path: &str) -> String {
-    mv(db, FolderItemRef::Folder(path.into()), Direction::Up)
+fn mv(
+    db: &Db,
+    items: &[FolderItemRef],
+    group: Option<i64>,
+    before: Option<FolderItemRef>,
+) -> String {
+    let mut conn = db.writer.lock().unwrap();
+    show(&queries::move_folder_layout_item_to(&mut conn, items, group, before.as_ref()).unwrap())
 }
 
-fn down(db: &Db, path: &str) -> String {
-    mv(db, FolderItemRef::Folder(path.into()), Direction::Down)
+/// Appends the folders to the end of group 1.
+fn into_group(db: &Db, paths: &[&str]) -> String {
+    let mut out = String::new();
+    for path in paths {
+        out = mv(db, &[folder(path)], Some(1), None);
+    }
+    out
 }
 
 fn count(db: &Db, sql: &str) -> i64 {
@@ -91,27 +101,30 @@ fn moves_persist_and_reorder_the_watch_folder_list_without_losing_folders() {
     let (_dir, db) = db_with(&["a", "b", "c"]);
     create(&db, "g").unwrap();
 
-    assert_eq!(up(&db, "a"), "G1:g[a] b c");
-    assert_eq!(up(&db, "b"), "G1:g[a,b] c");
-    assert_eq!(up(&db, "b"), "G1:g[b,a] c");
+    assert_eq!(into_group(&db, &["a", "b"]), "G1:g[a,b] c");
+    assert_eq!(
+        mv(&db, &[folder("b")], Some(1), Some(folder("a"))),
+        "G1:g[b,a] c"
+    );
     assert_eq!(folders(&db), ["b", "a", "c"]);
     assert_eq!(
-        mv(&db, FolderItemRef::Group(1), Direction::Down),
+        mv(&db, &[FolderItemRef::Group(1)], None, None),
         "c G1:g[b,a]"
     );
     assert_eq!(folders(&db), ["c", "b", "a"]);
-    assert_eq!(down(&db, "a"), "c G1:g[b] a");
+    assert_eq!(mv(&db, &[folder("a")], None, None), "c G1:g[b] a");
     assert_eq!(layout(&db), "c G1:g[b] a");
     assert_eq!(folders(&db), ["c", "b", "a"]);
     assert_eq!(count(&db, "SELECT COUNT(*) FROM folder_placements"), 3);
 }
 
 #[test]
-fn edge_and_unknown_moves_write_nothing() {
+fn moves_that_change_nothing_and_unknown_folders_write_nothing() {
     let (_dir, db) = db_with(&["a", "b"]);
-    assert_eq!(up(&db, "a"), "a b");
-    assert_eq!(down(&db, "b"), "a b");
-    assert_eq!(up(&db, "zzz"), "a b");
+    assert_eq!(mv(&db, &[folder("a")], None, Some(folder("b"))), "a b");
+    assert_eq!(mv(&db, &[folder("b")], None, None), "a b");
+    let with_unknown = [folder("a"), folder("zzz")];
+    assert_eq!(mv(&db, &with_unknown, None, None), "a b");
     assert_eq!(count(&db, "SELECT COUNT(*) FROM folder_placements"), 0);
 }
 
@@ -143,8 +156,7 @@ fn renaming_a_group_checks_duplicates_and_existence() {
 fn deleting_a_group_returns_its_folders_to_the_top_level() {
     let (_dir, db) = db_with(&["a", "b", "c"]);
     create(&db, "g").unwrap();
-    up(&db, "a");
-    up(&db, "b");
+    into_group(&db, &["a", "b"]);
 
     let out = queries::delete_folder_group(&mut db.writer.lock().unwrap(), 1).unwrap();
     assert_eq!(show(&out), "a b c");
@@ -163,7 +175,7 @@ fn deleting_a_group_returns_its_folders_to_the_top_level() {
 fn removing_a_placement_leaves_no_row_and_keeps_the_empty_group() {
     let (_dir, db) = db_with(&["a", "b"]);
     create(&db, "g").unwrap();
-    up(&db, "a");
+    into_group(&db, &["a"]);
 
     set_folders(&db, &["b"]);
     queries::delete_folder_placement(&db.writer.lock().unwrap(), "a").unwrap();
@@ -177,8 +189,7 @@ fn removing_a_placement_leaves_no_row_and_keeps_the_empty_group() {
 fn renaming_a_placement_keeps_the_group_and_position() {
     let (_dir, db) = db_with(&["a", "b", "c"]);
     create(&db, "g").unwrap();
-    up(&db, "a");
-    up(&db, "b");
+    into_group(&db, &["a", "b"]);
 
     set_folders(&db, &["a2", "b", "c"]);
     queries::rename_folder_placement(&db.writer.lock().unwrap(), "a", "a2").unwrap();

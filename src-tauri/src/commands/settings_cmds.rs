@@ -674,10 +674,15 @@ mod tests {
         {
             let mut conn = db.writer.lock().unwrap();
             queries::create_folder_group(&mut conn, "g").unwrap();
-            queries::move_folder_layout_item(
+            let group = match &queries::get_folder_layout(&db.read_pool).unwrap()[0] {
+                gb_core::folder_layout::FolderLayoutItem::Group { id, .. } => *id,
+                other => panic!("expected the new group first: {other:?}"),
+            };
+            queries::move_folder_layout_item_to(
                 &mut conn,
-                &queries::FolderItemRef::Folder("A".into()),
-                gb_core::tag_layout::Direction::Up,
+                &[queries::FolderItemRef::Folder("A".into())],
+                Some(group),
+                None,
             )
             .unwrap();
         }

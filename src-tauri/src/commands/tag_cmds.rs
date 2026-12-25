@@ -209,60 +209,43 @@ pub fn get_tag_layout(db: State<Db>) -> Result<Vec<TagLayoutItemDto>, String> {
         .map_err(|e| e.to_string())
 }
 
-/// Moves a tag (`kind` = "tag") or group (`kind` = "group") one step up or
-/// down in the visible order, and returns the resulting layout. Not a catalog
-/// change, so no notification is sent.
-#[tauri::command]
-pub fn move_tag_layout_item(
-    db: State<Db>,
-    kind: String,
-    id: i64,
-    direction: String,
-) -> Result<Vec<TagLayoutItemDto>, String> {
-    let item = gb_core::tag_layout::ItemRef::parse(&kind, id)
-        .ok_or_else(|| format!("unknown kind: {kind}"))?;
-    let direction = gb_core::tag_layout::Direction::parse(&direction)
-        .ok_or_else(|| format!("unknown direction: {direction}"))?;
-    let mut conn = db.writer.lock().unwrap();
-    queries::move_tag_layout_item(&mut conn, item, direction)
-        .map(layout_dto)
-        .map_err(|e| e.to_string())
-}
-
-/// A tag or group named by the UI as the item to move in front of.
+/// A tag or group named by the UI in a move.
 #[derive(Deserialize)]
 pub struct TagItemRefDto {
     kind: String,
     id: i64,
 }
 
-/// Moves a tag or group to the drop position: into the group `group_id` (none =
-/// top level), in front of `before` (none = at the end).
+/// Moves tags, or one group, to the drop position: into the group `group_id`
+/// (none = top level), in front of `before` (none = at the end). Not a catalog
+/// change, so no notification is sent.
 #[tauri::command]
 pub fn move_tag_layout_item_to(
     db: State<Db>,
-    kind: String,
-    id: i64,
+    items: Vec<TagItemRefDto>,
     group_id: Option<i64>,
     before: Option<TagItemRefDto>,
 ) -> Result<Vec<TagLayoutItemDto>, String> {
     let mut conn = db.writer.lock().unwrap();
-    move_to(&mut conn, &kind, id, group_id, before)
+    move_to(&mut conn, items, group_id, before)
 }
 
 fn move_to(
     conn: &mut rusqlite::Connection,
-    kind: &str,
-    id: i64,
+    items: Vec<TagItemRefDto>,
     group_id: Option<i64>,
     before: Option<TagItemRefDto>,
 ) -> Result<Vec<TagLayoutItemDto>, String> {
-    let parse = |kind: &str, id: i64| {
-        gb_core::tag_layout::ItemRef::parse(kind, id).ok_or_else(|| format!("unknown kind: {kind}"))
+    let parse = |r: TagItemRefDto| {
+        gb_core::tag_layout::ItemRef::parse(&r.kind, r.id)
+            .ok_or_else(|| format!("unknown kind: {}", r.kind))
     };
-    let item = parse(kind, id)?;
-    let before = before.map(|b| parse(&b.kind, b.id)).transpose()?;
-    queries::move_tag_layout_item_to(conn, item, group_id, before)
+    let items = items
+        .into_iter()
+        .map(parse)
+        .collect::<Result<Vec<_>, _>>()?;
+    let before = before.map(parse).transpose()?;
+    queries::move_tag_layout_item_to(conn, &items, group_id, before)
         .map(layout_dto)
         .map_err(|e| e.to_string())
 }
@@ -346,25 +329,52 @@ mod tests {
         let tag =
             |id: i64, name: &str| serde_json::json!({"id": id, "name": name, "video_count": 0});
 
-        move_to(&mut conn, "tag", a, Some(group), None).unwrap();
+        let item = |kind: &str, id| TagItemRefDto {
+            kind: kind.into(),
+            id,
+        };
+
+        move_to(&mut conn, vec![item("tag", a)], Some(group), None).unwrap();
         // Against the name order, so that only the saved order can produce it.
-        let moved = move_to(&mut conn, "tag", b, Some(group), before("tag", a)).unwrap();
+        let moved = move_to(
+            &mut conn,
+            vec![item("tag", b)],
+            Some(group),
+            before("tag", a),
+        )
+        .unwrap();
         let expected = serde_json::json!([
             {"kind": "group", "id": group, "name": "g", "tags": [tag(b, "b"), tag(a, "a")]},
         ]);
         assert_eq!(json(moved), expected);
 
-        assert!(move_to(&mut conn, "video", a, None, None).is_err());
-        assert!(move_to(&mut conn, "tag", a, None, before("video", 1)).is_err());
+        assert!(move_to(&mut conn, vec![item("video", a)], None, None).is_err());
+        assert!(move_to(&mut conn, vec![item("tag", a)], None, before("video", 1)).is_err());
         let stored = queries::get_tag_layout(&db.read_pool).unwrap();
         assert_eq!(json(layout_dto(stored)), expected);
 
-        let moved = move_to(&mut conn, "tag", a, None, before("group", group)).unwrap();
+        let moved = move_to(
+            &mut conn,
+            vec![item("tag", a)],
+            None,
+            before("group", group),
+        )
+        .unwrap();
         assert_eq!(
             json(moved),
             serde_json::json!([
                 {"kind": "tag", "id": a, "name": "a", "video_count": 0},
                 {"kind": "group", "id": group, "name": "g", "tags": [tag(b, "b")]},
+            ])
+        );
+
+        // Both at once keep their display order (a is above b).
+        let both = vec![item("tag", b), item("tag", a)];
+        let moved = move_to(&mut conn, both, Some(group), None).unwrap();
+        assert_eq!(
+            json(moved),
+            serde_json::json!([
+                {"kind": "group", "id": group, "name": "g", "tags": [tag(a, "a"), tag(b, "b")]},
             ])
         );
     }

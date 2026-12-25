@@ -4,7 +4,7 @@
 mod common;
 
 use common::{assign_tag, init_temp_db, insert_tag, insert_video, sort_orders, tag_names};
-use gb_core::tag_layout::{Direction, ItemRef};
+use gb_core::tag_layout::ItemRef;
 use graybrowser_lib::db::queries::{self, LayoutItemRow};
 use graybrowser_lib::db::Db;
 use rusqlite::Connection;
@@ -67,8 +67,10 @@ fn renaming_keeps_video_assignments_and_order() {
     // Number the orders first so a rewrite would be visible.
     {
         let mut conn = db.writer.lock().unwrap();
-        queries::move_tag_layout_item(&mut conn, ItemRef::Tag(ids[2]), Direction::Up).unwrap();
-        queries::move_tag_layout_item(&mut conn, ItemRef::Tag(ids[2]), Direction::Down).unwrap();
+        let c = [ItemRef::Tag(ids[2])];
+        let b = Some(ItemRef::Tag(ids[1]));
+        queries::move_tag_layout_item_to(&mut conn, &c, None, b).unwrap();
+        queries::move_tag_layout_item_to(&mut conn, &c, None, None).unwrap();
     }
     let (orders_before, assigned_before) = {
         let conn = db.writer.lock().unwrap();
@@ -182,8 +184,8 @@ fn renaming_a_tag_in_a_group_keeps_the_group_and_order() {
     {
         let mut conn = db.writer.lock().unwrap();
         queries::create_tag_group(&mut conn, "g").unwrap();
-        queries::move_tag_layout_item(&mut conn, ItemRef::Tag(ids[0]), Direction::Up).unwrap();
-        queries::move_tag_layout_item(&mut conn, ItemRef::Tag(ids[1]), Direction::Up).unwrap();
+        let both = [ItemRef::Tag(ids[0]), ItemRef::Tag(ids[1])];
+        queries::move_tag_layout_item_to(&mut conn, &both, Some(1), None).unwrap();
     }
     assert_eq!(layout(&db), "G1:g[a,b] c");
     let before = {

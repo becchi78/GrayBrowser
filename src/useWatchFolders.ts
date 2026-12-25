@@ -5,7 +5,6 @@ import {
   deleteFolderGroup,
   getFolderLayout,
   listWatchCheckDisabledFolders,
-  moveFolderLayoutItem,
   moveFolderLayoutItemTo,
   pickWatchFolders,
   removeWatchFolder,
@@ -167,32 +166,19 @@ export function useWatchFolders(open: boolean, onChanged: () => void) {
     }
   }
 
-  // Where an item goes (including in and out of a group) is decided by the
+  // Where items go (including in and out of a group) is decided by the
   // backend, which returns the whole new layout; the display is only ever
   // replaced by that, so a failed save leaves it untouched. `reordering` blocks
   // overlapping layout saves.
-  async function handleMove(item: FolderLayoutItemRef, direction: "up" | "down") {
-    setOrderCheckError(null);
-    setReordering(true);
-    try {
-      setLayout(await moveFolderLayoutItem(item, direction));
-      onChanged();
-    } catch (e) {
-      setOrderCheckError(errorText(e));
-    } finally {
-      setReordering(false);
-    }
-  }
-
   async function handleDrop(
-    item: FolderLayoutItemRef,
+    items: FolderLayoutItemRef[],
     groupId: number | null,
     before: FolderLayoutItemRef | null,
   ) {
     setOrderCheckError(null);
     setReordering(true);
     try {
-      setLayout(await moveFolderLayoutItemTo(item, groupId, before));
+      setLayout(await moveFolderLayoutItemTo(items, groupId, before));
       onChanged();
     } catch (e) {
       setOrderCheckError(errorText(e));
@@ -393,7 +379,6 @@ export function useWatchFolders(open: boolean, onChanged: () => void) {
     deleting,
     handleAdd,
     handleScan,
-    handleMove,
     handleDrop,
     handleToggleCheck,
     creating,

@@ -4,7 +4,7 @@
 mod common;
 
 use common::{init_temp_db, insert_video, tag_names};
-use gb_core::tag_layout::{Direction, ItemRef};
+use gb_core::tag_layout::ItemRef;
 use graybrowser_lib::db::queries::{self, LayoutItemRow};
 use graybrowser_lib::db::Db;
 use rusqlite::{params, Connection};
@@ -44,17 +44,22 @@ fn seed(db: &Db, names: &[&str]) {
     }
 }
 
-fn mv(db: &Db, item: ItemRef, d: Direction) -> String {
+fn mv(db: &Db, items: &[ItemRef], group: Option<i64>, before: Option<ItemRef>) -> String {
     let mut conn = db.writer.lock().unwrap();
-    show(&queries::move_tag_layout_item(&mut conn, item, d).unwrap())
+    show(&queries::move_tag_layout_item_to(&mut conn, items, group, before).unwrap())
 }
 
-fn up(db: &Db, name: &str) -> String {
-    mv(db, ItemRef::Tag(tag_id(db, name)), Direction::Up)
+fn tag(db: &Db, name: &str) -> ItemRef {
+    ItemRef::Tag(tag_id(db, name))
 }
 
-fn down(db: &Db, name: &str) -> String {
-    mv(db, ItemRef::Tag(tag_id(db, name)), Direction::Down)
+/// Appends the tags to the end of group 1.
+fn into_group(db: &Db, names: &[&str]) -> String {
+    let mut out = String::new();
+    for name in names {
+        out = mv(db, &[tag(db, name)], Some(1), None);
+    }
+    out
 }
 
 fn create(db: &Db, name: &str) -> Result<String, String> {
@@ -117,19 +122,16 @@ fn tags_move_in_and_out_of_groups_through_the_db() {
     seed(&db, &["a", "b", "c"]);
     create(&db, "g").unwrap(); // G1:g[] a b c
 
-    assert_eq!(up(&db, "a"), "G1:g[a] b c");
-    assert_eq!(up(&db, "b"), "G1:g[a,b] c");
+    assert_eq!(into_group(&db, &["a", "b"]), "G1:g[a,b] c");
     assert_eq!(layout(&db), "G1:g[a,b] c");
-    // Up from the first member leaves the group, landing above it.
-    assert_eq!(up(&db, "a"), "a G1:g[b] c");
-    assert_eq!(down(&db, "a"), "G1:g[a,b] c");
-    // Down from the last member leaves the group, landing below it.
-    assert_eq!(down(&db, "b"), "G1:g[a] b c");
-    // Edges change nothing.
-    assert_eq!(down(&db, "c"), "G1:g[a] b c");
-    assert_eq!(mv(&db, ItemRef::Group(1), Direction::Up), "G1:g[a] b c");
-    assert_eq!(mv(&db, ItemRef::Group(1), Direction::Down), "b G1:g[a] c");
-    assert_eq!(layout(&db), "b G1:g[a] c");
+    let group = Some(ItemRef::Group(1));
+    assert_eq!(mv(&db, &[tag(&db, "a")], None, group), "a G1:g[b] c");
+    let both = [tag(&db, "c"), tag(&db, "a")];
+    assert_eq!(mv(&db, &both, Some(1), None), "G1:g[b,a,c]");
+    let both = [tag(&db, "a"), tag(&db, "c")];
+    assert_eq!(mv(&db, &both, None, None), "G1:g[b] a c");
+    assert_eq!(mv(&db, &[ItemRef::Group(1)], None, None), "a c G1:g[b]");
+    assert_eq!(layout(&db), "a c G1:g[b]");
 }
 
 #[test]
@@ -137,14 +139,9 @@ fn a_tag_can_enter_an_empty_group() {
     let (_dir, db) = init_temp_db();
     seed(&db, &["a"]);
     create(&db, "g").unwrap();
-    mv(&db, ItemRef::Group(1), Direction::Down);
+    mv(&db, &[ItemRef::Group(1)], None, None);
     assert_eq!(layout(&db), "a G1:g[]");
-    assert_eq!(
-        up(&db, "a"),
-        "a G1:g[]",
-        "a is above the group: up is the edge"
-    );
-    assert_eq!(down(&db, "a"), "G1:g[a]");
+    assert_eq!(into_group(&db, &["a"]), "G1:g[a]");
 }
 
 #[test]
@@ -152,8 +149,7 @@ fn every_save_renumbers_tags_and_groups_consecutively() {
     let (_dir, db) = init_temp_db();
     seed(&db, &["a", "b", "c"]);
     create(&db, "g").unwrap(); // G1[] a b c
-    up(&db, "a"); // G1[a] b c
-    up(&db, "b"); // G1[a,b] c
+    into_group(&db, &["a", "b"]); // G1[a,b] c
 
     let conn = db.writer.lock().unwrap();
     let rows: Vec<(String, Option<i64>, Option<i64>)> = conn
@@ -195,8 +191,7 @@ fn deleting_a_group_keeps_tags_and_video_tags_and_leaves_no_orphans() {
         queries::assign_tag_to_video(&mut conn, "v1", "z").unwrap();
     }
     create(&db, "g").unwrap(); // G1:g[] a b z
-    up(&db, "a");
-    up(&db, "b");
+    into_group(&db, &["a", "b"]);
     assert_eq!(layout(&db), "G1:g[a,b] z");
 
     let before = count(&db, "SELECT COUNT(*) FROM video_tags");
@@ -238,7 +233,8 @@ fn a_dangling_group_id_reads_as_top_level_and_is_repaired_on_next_save() {
         .execute("UPDATE tags SET group_id = 42 WHERE name = 'a'", [])
         .unwrap();
     assert_eq!(layout(&db), "a b");
-    assert_eq!(up(&db, "b"), "b a");
+    let first = Some(tag(&db, "a"));
+    assert_eq!(mv(&db, &[tag(&db, "b")], None, first), "b a");
     assert_eq!(
         count(&db, "SELECT COUNT(*) FROM tags WHERE group_id IS NOT NULL"),
         0
@@ -250,9 +246,9 @@ fn list_all_tags_lists_group_members_where_the_group_sits() {
     let (_dir, db) = init_temp_db();
     seed(&db, &["a", "b", "c", "d"]);
     create(&db, "g").unwrap(); // G1[] a b c d
-    up(&db, "a");
-    up(&db, "b"); // G1[a,b] c d
-    assert_eq!(mv(&db, ItemRef::Group(1), Direction::Down), "c G1:g[a,b] d");
+    into_group(&db, &["a", "b"]); // G1[a,b] c d
+    let before = Some(tag(&db, "d"));
+    assert_eq!(mv(&db, &[ItemRef::Group(1)], None, before), "c G1:g[a,b] d");
     assert_eq!(tag_names(&db), ["c", "a", "b", "d"]);
 }
 
@@ -270,9 +266,8 @@ fn usage_for_videos_follows_the_layout_order() {
         }
     }
     create(&db, "g").unwrap();
-    up(&db, "a");
-    up(&db, "b"); // G1[a,b] c
-    mv(&db, ItemRef::Group(1), Direction::Down); // c G1[a,b]
+    into_group(&db, &["a", "b"]); // G1[a,b] c
+    mv(&db, &[ItemRef::Group(1)], None, None); // c G1[a,b]
     let names: Vec<String> = queries::list_tag_usage_for_videos(&db.read_pool, &["v1".to_string()])
         .unwrap()
         .into_iter()
@@ -351,14 +346,15 @@ fn stored_state(db: &Db) -> (TagState, GroupState) {
 }
 
 #[test]
-fn an_edge_move_writes_nothing() {
+fn a_move_that_changes_nothing_writes_nothing() {
     let (_dir, db) = init_temp_db();
     // Every sort_order is still NULL: a save would number them.
     seed(&db, &["a", "b"]);
     let before = stored_state(&db);
-    assert_eq!(up(&db, "a"), "a b");
-    assert_eq!(down(&db, "b"), "a b");
-    assert_eq!(mv(&db, ItemRef::Tag(9999), Direction::Up), "a b");
+    let second = Some(tag(&db, "b"));
+    assert_eq!(mv(&db, &[tag(&db, "a")], None, second), "a b");
+    assert_eq!(mv(&db, &[tag(&db, "b")], None, None), "a b");
+    assert_eq!(mv(&db, &[ItemRef::Tag(9999)], None, None), "a b");
     assert_eq!(stored_state(&db), before);
     assert!(before.0.iter().all(|t| t.2.is_none()));
 }

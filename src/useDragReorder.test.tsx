@@ -5,7 +5,15 @@ import * as api from "./api";
 import { FolderDialog } from "./components/FolderDialog";
 import { TagBarEditDialog } from "./components/TagBarEditDialog";
 import { never } from "./testing/async";
-import { lowerHalf, moveTo, press, release, stubDragLayout, upperHalf } from "./testing/dragList";
+import {
+  lowerHalf,
+  moveTo,
+  press,
+  release,
+  stubDragLayout,
+  tap,
+  upperHalf,
+} from "./testing/dragList";
 import { renderWithProviders } from "./testing/render";
 import type { FolderLayoutItemDto, TagLayoutItemDto } from "./types";
 
@@ -15,6 +23,9 @@ vi.mock("./api", () => ({
   listWatchCheckDisabledFolders: vi.fn(),
   moveFolderLayoutItemTo: vi.fn(),
   moveTagLayoutItemTo: vi.fn(),
+  deleteTag: vi.fn(),
+  deleteTagGroup: vi.fn(),
+  setWatchFolderCheckEnabled: vi.fn(),
 }));
 
 // 行は 0:猫 1:[動物] 2:鳥 3:犬
@@ -73,7 +84,10 @@ describe("タグの編集", () => {
     expect(indicator()).toHaveClass("drag-indicator--grouped");
     release(lowerHalf(1));
 
-    expect(api.moveTagLayoutItemTo).toHaveBeenCalledWith("tag", 1, 10, { kind: "tag", id: 3 });
+    expect(api.moveTagLayoutItemTo).toHaveBeenCalledWith([{ kind: "tag", id: 1 }], 10, {
+      kind: "tag",
+      id: 3,
+    });
     expect(indicator()).toBeNull();
     await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
   });
@@ -85,7 +99,7 @@ describe("タグの編集", () => {
     moveTo(lowerHalf(3));
     release(lowerHalf(3));
 
-    expect(api.moveTagLayoutItemTo).toHaveBeenCalledWith("group", 10, null, null);
+    expect(api.moveTagLayoutItemTo).toHaveBeenCalledWith([{ kind: "group", id: 10 }], null, null);
   });
 
   test("数ピクセル動かすまではドラッグにならず、いまの位置に落としても保存しない", async () => {
@@ -107,7 +121,7 @@ describe("タグの編集", () => {
   test("ボタンを押して動かしても、ドラッグにならない", async () => {
     await renderTags();
 
-    press(screen.getAllByTestId("tag-bar-edit-move-down-btn")[0], upperHalf(0));
+    press(screen.getAllByTestId("tag-bar-edit-tag-edit-btn")[0], upperHalf(0));
     moveTo(lowerHalf(3));
 
     expect(indicator()).toBeNull();
@@ -291,6 +305,179 @@ describe("タグの編集", () => {
   });
 });
 
+describe("行の選択", () => {
+  const rowOf = (name: string) => screen.getByText(name).closest("li")!;
+  /** 選択中の行の名前。 */
+  const selected = () =>
+    Array.from(
+      document.querySelectorAll(".drag-row--selected .tag-bar-edit-row-name"),
+      (el) => el.textContent,
+    );
+  const escape = (repeat = false) => fireEvent.keyDown(document.body, { key: "Escape", repeat });
+
+  test("クリック、Ctrl+クリック、Shift+クリックで選び、クリックでダイアログは閉じない", async () => {
+    const { onClose } = await renderTags();
+
+    await tap(rowOf("猫"));
+    expect(selected()).toEqual(["猫"]);
+    await tap(rowOf("犬"), { ctrlKey: true });
+    expect(selected()).toEqual(["猫", "犬"]);
+    await tap(rowOf("犬"), { ctrlKey: true });
+    expect(selected()).toEqual(["猫"]);
+    await tap(rowOf("猫"));
+    await tap(rowOf("犬"), { shiftKey: true });
+    // 見出しは範囲に入らない。
+    expect(selected()).toEqual(["猫", "鳥", "犬"]);
+    await tap(rowOf("鳥"));
+    expect(selected()).toEqual(["鳥"]);
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  test("見出しと余白のクリックで解除し、ボタンは選択に影響しない", async () => {
+    const { user, onClose } = await renderTags();
+
+    await tap(rowOf("猫"));
+    await user.click(screen.getByTestId("tag-bar-edit-add-group-btn"));
+    expect(selected()).toEqual(["猫"]);
+    await tap(rowOf("動物"));
+    expect(selected()).toEqual([]);
+    await tap(rowOf("猫"));
+    await user.click(screen.getByRole("heading"));
+    expect(selected()).toEqual([]);
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  test("修飾キーを押したまま余白を押しても、解除しない", async () => {
+    await renderTags();
+    await tap(rowOf("猫"));
+    const heading = screen.getByRole("heading");
+
+    for (const key of ["ctrlKey", "shiftKey", "metaKey"]) {
+      fireEvent.pointerDown(heading, { pointerId: 1, button: 0, [key]: true });
+    }
+    expect(selected()).toEqual(["猫"]);
+    fireEvent.pointerDown(heading, { pointerId: 1, button: 0 });
+    expect(selected()).toEqual([]);
+  });
+
+  test("名前の編集中の Escape は、先に選択を解除して、入力を残す", async () => {
+    const { user, onClose } = await renderTags();
+    await tap(rowOf("猫"));
+    await user.click(screen.getAllByTestId("tag-bar-edit-tag-edit-btn")[2]);
+    const input = screen.getByTestId("tag-bar-edit-tag-name-input");
+    await user.type(input, "小屋");
+
+    escape();
+
+    expect(selected()).toEqual([]);
+    expect(onClose).not.toHaveBeenCalled();
+    expect(input).toHaveValue("犬小屋");
+    escape();
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  test("確認ダイアログが重なる間の Escape は、確認だけを閉じて選択を残す", async () => {
+    const { user, onClose } = await renderTags();
+    await tap(rowOf("猫"));
+    await user.click(screen.getAllByTestId("tag-bar-edit-delete-btn")[2]);
+    expect(screen.getByTestId("confirm-dialog")).toBeInTheDocument();
+
+    escape();
+
+    expect(screen.queryByTestId("confirm-dialog")).toBeNull();
+    expect(selected()).toEqual(["猫"]);
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  test("Escape は、選択があれば解除だけ、なければ閉じる。押し続けでは閉じない", async () => {
+    const { onClose } = await renderTags();
+
+    await tap(rowOf("猫"));
+    escape();
+    escape(true);
+    escape(true);
+    expect(selected()).toEqual([]);
+    expect(onClose).not.toHaveBeenCalled();
+    escape();
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  test("ドラッグ中の Escape はドラッグだけを取り消し、次で選択を解除する", async () => {
+    const { onClose } = await renderTags();
+    await tap(rowOf("猫"));
+
+    press(screen.getByText("猫"), upperHalf(0));
+    moveTo(lowerHalf(3));
+    escape();
+    escape(true);
+    release(lowerHalf(3));
+    expect(selected()).toEqual(["猫"]);
+    await nextTask();
+    escape();
+    expect(selected()).toEqual([]);
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  test("選んだ行を掴むと、まとめて表示順で移し、名前と件数を出す", async () => {
+    await renderTags();
+    await tap(rowOf("犬"));
+    await tap(rowOf("猫"), { ctrlKey: true });
+    // ドラッグ中はカーソルの上にも名前が出るので、行は先に取っておく。
+    const [cat, bird, dog] = ["猫", "鳥", "犬"].map(rowOf);
+
+    press(screen.getByText("犬"), upperHalf(3));
+    moveTo(lowerHalf(1));
+    expect(screen.getByTestId("drag-ghost")).toHaveTextContent("犬ほか 1 件");
+    expect(cat).toHaveClass("drag-row--dragged");
+    expect(dog).toHaveClass("drag-row--dragged");
+    expect(bird).not.toHaveClass("drag-row--dragged");
+    release(lowerHalf(1));
+
+    expect(api.moveTagLayoutItemTo).toHaveBeenCalledWith(
+      [
+        { kind: "tag", id: 1 },
+        { kind: "tag", id: 2 },
+      ],
+      10,
+      { kind: "tag", id: 3 },
+    );
+    expect(screen.queryByTestId("drag-ghost")).toBeNull();
+  });
+
+  test("選んでいない行を掴むと、その行だけを移し、選択は解除する", async () => {
+    await renderTags();
+    await tap(rowOf("犬"));
+
+    dragCatIntoGroup();
+    expect(screen.getByTestId("drag-ghost")).toHaveTextContent(/^猫$/);
+    expect(selected()).toEqual([]);
+    release(lowerHalf(1));
+
+    expect(api.moveTagLayoutItemTo).toHaveBeenCalledWith([{ kind: "tag", id: 1 }], 10, {
+      kind: "tag",
+      id: 3,
+    });
+  });
+
+  test("削除で消えた行は、選択に残らない", async () => {
+    const { user } = await renderTags();
+    await tap(rowOf("犬"));
+    vi.mocked(api.deleteTag).mockResolvedValue(undefined);
+    vi.mocked(api.getTagLayout).mockResolvedValueOnce(TAGS.slice(0, 2));
+
+    await user.click(screen.getAllByTestId("tag-bar-edit-delete-btn")[2]);
+    await user.click(screen.getByTestId("confirm-dialog-confirm-btn"));
+    await waitFor(() => expect(screen.queryByText("犬")).toBeNull());
+    // 同じ行が後で戻っても、選ばれていない。
+    vi.mocked(api.deleteTagGroup).mockResolvedValue(TAGS);
+    await user.click(screen.getByTestId("tag-bar-edit-group-delete-btn"));
+    await user.click(screen.getByTestId("confirm-dialog-confirm-btn"));
+
+    expect(await screen.findByText("犬")).toBeInTheDocument();
+    expect(selected()).toEqual([]);
+  });
+});
+
 describe("フォルダ管理", () => {
   async function renderFolders() {
     const onClose = vi.fn();
@@ -312,7 +499,7 @@ describe("フォルダ管理", () => {
     release(upperHalf(0));
 
     expect(api.moveFolderLayoutItemTo).toHaveBeenCalledWith(
-      { kind: "folder", path: "B" },
+      [{ kind: "folder", path: "B" }],
       null,
       { kind: "folder", path: "A" },
     );
@@ -331,5 +518,33 @@ describe("フォルダ管理", () => {
     release(lowerHalf(2));
 
     expect(api.moveFolderLayoutItemTo).not.toHaveBeenCalled();
+  });
+
+  test("更新チェックの操作は、選択を変えない", async () => {
+    vi.mocked(api.setWatchFolderCheckEnabled).mockResolvedValue(["B"]);
+    const { user } = await renderFolders();
+    await tap(screen.getByText("A"));
+    const selectedRows = () =>
+      Array.from(document.querySelectorAll(".drag-row--selected .folder-row-path"), (el) =>
+        el.getAttribute("title"),
+      );
+
+    await user.click(screen.getAllByTestId("folder-row-check-toggle")[1]);
+    await user.click(screen.getAllByText("更新チェック")[1]);
+
+    expect(api.setWatchFolderCheckEnabled).toHaveBeenCalled();
+    expect(selectedRows()).toEqual(["A"]);
+  });
+
+  test("閉じると選択を捨てる", async () => {
+    const { setOpen } = await renderFolders();
+    await tap(screen.getByText("A"));
+    expect(screen.getByText("A").closest("li")).toHaveClass("drag-row--selected");
+
+    setOpen(false);
+    setOpen(true);
+    await act(async () => {});
+
+    expect(screen.getByText("A").closest("li")).not.toHaveClass("drag-row--selected");
   });
 });

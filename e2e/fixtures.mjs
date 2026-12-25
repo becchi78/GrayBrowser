@@ -50,7 +50,7 @@ export function cleanupFixtureFolder(dir) {
 
 // tags/tags.sort_order seeding for tag-bar.e2e.mjs. Same "write directly
 // to the row the real UI would otherwise produce" shape as seedWatchFolder
-// above -- driving TagBarEditDialog's ↑/↓ buttons through WebDriver
+// above -- driving TagBarEditDialog through WebDriver
 // would work too, but this is faster/more deterministic, and this project's
 // e2e history already prefers a direct DB write wherever the schema is
 // simple enough for one (see seedWatchFolder's own comment).

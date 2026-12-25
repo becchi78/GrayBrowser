@@ -9,6 +9,7 @@ import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import type { UserEvent } from "@testing-library/user-event";
 import { getVersion } from "@tauri-apps/api/app";
 import * as api from "../api";
+import { dragTo, lowerHalf, stubDragLayout, upperHalf } from "../testing/dragList";
 import { never } from "../testing/async";
 import { fakeUpdate } from "../testing/fakes";
 import { UNMATCHED_ROW } from "../testing/fixtures";
@@ -52,7 +53,7 @@ vi.mock("../api", () => ({
   countVideosUnderFolder: vi.fn(),
   removeWatchFolder: vi.fn(),
   getTagLayout: vi.fn(),
-  moveTagLayoutItem: vi.fn(),
+  moveTagLayoutItemTo: vi.fn(),
   deleteTag: vi.fn(),
   pickWbFile: vi.fn(),
   pickWbThumbnailFolder: vi.fn(),
@@ -446,12 +447,11 @@ const BUSY: BusyCase[] = [
         { kind: "tag", id: 1, name: "猫", video_count: 2 },
         { kind: "tag", id: 2, name: "犬", video_count: 1 },
       ]);
-      vi.mocked(api.moveTagLayoutItem).mockReturnValue(never());
+      vi.mocked(api.moveTagLayoutItemTo).mockReturnValue(never());
       const { user, dialog, closed } = await openTagBarEdit();
-      await user.click(screen.getAllByTestId("tag-bar-edit-move-down-btn")[0]);
-      await waitFor(() =>
-        expect(screen.getAllByTestId("tag-bar-edit-move-down-btn")[0]).toBeDisabled(),
-      );
+      stubDragLayout();
+      await dragTo(screen.getByText("猫"), upperHalf(0), lowerHalf(1));
+      await waitFor(() => expect(screen.getByTestId("tag-bar-edit-close-btn")).toBeDisabled());
       return {
         user,
         overlays: [overlayOf(dialog)],

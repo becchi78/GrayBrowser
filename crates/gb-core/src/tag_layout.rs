@@ -33,8 +33,8 @@ pub struct TagLayout {
     pub items: Vec<LayoutItem>,
 }
 
-/// What a move or removal refers to.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// What a move refers to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ItemRef {
     Tag(i64),
     Group(i64),
@@ -46,22 +46,6 @@ impl ItemRef {
         match kind {
             "tag" => Some(ItemRef::Tag(id)),
             "group" => Some(ItemRef::Group(id)),
-            _ => None,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Direction {
-    Up,
-    Down,
-}
-
-impl Direction {
-    pub fn parse(s: &str) -> Option<Self> {
-        match s {
-            "up" => Some(Direction::Up),
-            "down" => Some(Direction::Down),
             _ => None,
         }
     }
@@ -147,139 +131,113 @@ pub fn build_layout(
     }
 }
 
-fn is_tag(item: &LayoutItem, id: i64) -> bool {
-    matches!(item, LayoutItem::Tag(t) if t.id == id)
-}
-
-/// Moves one item one step in the visible order. `None` when it cannot move
-/// (already at the top/bottom edge, or not in the layout).
-pub fn move_item(layout: &TagLayout, item: ItemRef, direction: Direction) -> Option<TagLayout> {
-    let mut items = layout.items.clone();
-    match item {
-        ItemRef::Group(id) => {
-            let i = items
-                .iter()
-                .position(|x| matches!(x, LayoutItem::Group(g) if g.id == id))?;
-            let j = step(i, direction, items.len())?;
-            items.swap(i, j);
-        }
-        ItemRef::Tag(id) => {
-            if let Some(i) = items.iter().position(|x| is_tag(x, id)) {
-                let j = step(i, direction, items.len())?;
-                match direction {
-                    Direction::Up => match &items[j] {
-                        LayoutItem::Tag(_) => items.swap(i, j),
-                        LayoutItem::Group(_) => {
-                            let LayoutItem::Tag(t) = items.remove(i) else {
-                                unreachable!()
-                            };
-                            // j < i, so removing i leaves the group at j.
-                            if let LayoutItem::Group(g) = &mut items[j] {
-                                g.tags.push(t);
-                            }
-                        }
-                    },
-                    Direction::Down => match &items[j] {
-                        LayoutItem::Tag(_) => items.swap(i, j),
-                        LayoutItem::Group(_) => {
-                            let LayoutItem::Tag(t) = items.remove(i) else {
-                                unreachable!()
-                            };
-                            // The group shifted from j to i after the removal.
-                            if let LayoutItem::Group(g) = &mut items[i] {
-                                g.tags.insert(0, t);
-                            }
-                        }
-                    },
-                }
-            } else {
-                let gi = items.iter().position(
-                    |x| matches!(x, LayoutItem::Group(g) if g.tags.iter().any(|t| t.id == id)),
-                )?;
-                let LayoutItem::Group(g) = &mut items[gi] else {
-                    unreachable!()
-                };
-                let ti = g.tags.iter().position(|t| t.id == id)?;
-                match direction {
-                    Direction::Up if ti > 0 => g.tags.swap(ti, ti - 1),
-                    Direction::Down if ti + 1 < g.tags.len() => g.tags.swap(ti, ti + 1),
-                    Direction::Up => {
-                        let t = g.tags.remove(ti);
-                        items.insert(gi, LayoutItem::Tag(t));
-                    }
-                    Direction::Down => {
-                        let t = g.tags.remove(ti);
-                        items.insert(gi + 1, LayoutItem::Tag(t));
-                    }
-                }
-            }
-        }
-    }
-    Some(TagLayout { items })
-}
-
-fn step(i: usize, direction: Direction, len: usize) -> Option<usize> {
-    match direction {
-        Direction::Up => i.checked_sub(1),
-        Direction::Down => (i + 1 < len).then_some(i + 1),
-    }
-}
-
-/// Moves one item to the group `group` (`None` = top level), in front of
+/// Moves `moved` to the group `group` (`None` = top level), in front of
 /// `before` (`None` = at the end). The destination is named by item rather than
 /// by index so that a list the caller read earlier cannot shift it onto a
 /// neighbour.
 ///
+/// Several tags may move at once, from any mix of groups; they arrive next to
+/// each other in their current display order, whatever order they are named in.
+/// A group moves on its own. `before` may be one of the moved items, meaning
+/// the next item after it that stays.
+///
 /// `None` when nothing would change, or the request does not make sense: an
-/// unknown item or group, a group put inside a group, or a `before` that is not
-/// directly inside the destination.
-pub fn move_item_to(
+/// unknown item or group, a group moved together with something else or put
+/// inside a group, or a `before` that is not directly inside the destination.
+pub fn move_items_to(
     layout: &TagLayout,
-    item: ItemRef,
+    moved: &[ItemRef],
     group: Option<i64>,
     before: Option<ItemRef>,
 ) -> Option<TagLayout> {
+    let moving: HashSet<ItemRef> = moved.iter().copied().collect();
+    let has_group = moving.iter().any(|m| matches!(m, ItemRef::Group(_)));
+    if moving.is_empty() || (has_group && (moving.len() > 1 || group.is_some())) {
+        return None;
+    }
+
+    let destination: Vec<ItemRef> = match group {
+        None => layout.items.iter().map(item_ref).collect(),
+        Some(group_id) => layout.items.iter().find_map(|x| match x {
+            LayoutItem::Group(g) if g.id == group_id => {
+                Some(g.tags.iter().map(|t| ItemRef::Tag(t.id)).collect())
+            }
+            _ => None,
+        })?,
+    };
+    let before = match before {
+        None => None,
+        Some(before) => {
+            let at = destination.iter().position(|&x| x == before)?;
+            destination[at..]
+                .iter()
+                .copied()
+                .find(|x| !moving.contains(x))
+        }
+    };
+
     let mut items = layout.items.clone();
-    let taken = take(&mut items, item)?;
+    let mut taken = Vec::with_capacity(moving.len());
+    for item in display_order(layout)
+        .into_iter()
+        .filter(|x| moving.contains(x))
+    {
+        taken.push(take(&mut items, item)?);
+    }
+    if taken.len() != moving.len() {
+        return None;
+    }
+
     match group {
         None => {
             let at = match before {
                 None => items.len(),
-                Some(before) => items.iter().position(|x| is_item(x, before))?,
+                Some(before) => items.iter().position(|x| item_ref(x) == before)?,
             };
-            items.insert(at, taken);
+            items.splice(at..at, taken);
         }
         Some(group_id) => {
-            let LayoutItem::Tag(tag) = taken else {
-                return None;
-            };
             let g = items.iter_mut().find_map(|x| match x {
                 LayoutItem::Group(g) if g.id == group_id => Some(g),
                 _ => None,
             })?;
             let at = match before {
                 None => g.tags.len(),
-                Some(ItemRef::Tag(id)) => g.tags.iter().position(|t| t.id == id)?,
-                Some(ItemRef::Group(_)) => return None,
+                Some(before) => g.tags.iter().position(|t| ItemRef::Tag(t.id) == before)?,
             };
-            g.tags.insert(at, tag);
+            let tags = taken.into_iter().filter_map(|x| match x {
+                LayoutItem::Tag(t) => Some(t),
+                LayoutItem::Group(_) => None,
+            });
+            g.tags.splice(at..at, tags);
         }
     }
     let next = TagLayout { items };
     (next != *layout).then_some(next)
 }
 
-fn is_item(x: &LayoutItem, item: ItemRef) -> bool {
-    match (x, item) {
-        (LayoutItem::Tag(t), ItemRef::Tag(id)) => t.id == id,
-        (LayoutItem::Group(g), ItemRef::Group(id)) => g.id == id,
-        _ => false,
+fn item_ref(item: &LayoutItem) -> ItemRef {
+    match item {
+        LayoutItem::Tag(t) => ItemRef::Tag(t.id),
+        LayoutItem::Group(g) => ItemRef::Group(g.id),
     }
+}
+
+/// Every group and tag, top to bottom as shown.
+fn display_order(layout: &TagLayout) -> Vec<ItemRef> {
+    let mut out = Vec::new();
+    for item in &layout.items {
+        out.push(item_ref(item));
+        if let LayoutItem::Group(g) = item {
+            out.extend(g.tags.iter().map(|t| ItemRef::Tag(t.id)));
+        }
+    }
+    out
 }
 
 /// Removes `item` from wherever it is, including from inside a group.
 fn take(items: &mut Vec<LayoutItem>, item: ItemRef) -> Option<LayoutItem> {
-    if let Some(i) = items.iter().position(|x| is_item(x, item)) {
+    if let Some(i) = items.iter().position(|x| item_ref(x) == item) {
         return Some(items.remove(i));
     }
     let ItemRef::Tag(id) = item else {
@@ -365,7 +323,6 @@ pub fn flatten(layout: &TagLayout) -> Vec<&TagEntry> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use Direction::{Down, Up};
 
     /// Compact notation: "a" is a top-level tag, "G1[b,c]" a group with id 1.
     /// Tag ids are the char code of the (single-char) name; group id is the digit.
@@ -416,10 +373,6 @@ mod tests {
         ItemRef::Tag(tag(name).id)
     }
 
-    fn mv(l: &TagLayout, item: ItemRef, d: Direction) -> Option<String> {
-        move_item(l, item, d).map(|l| show(&l))
-    }
-
     fn sorted_tag_ids(l: &TagLayout) -> Vec<i64> {
         let mut v: Vec<i64> = flatten(l).iter().map(|t| t.id).collect();
         v.sort();
@@ -431,156 +384,81 @@ mod tests {
         layout(vec![t("a"), g(1, &["b", "c"]), t("d"), g(2, &[]), t("e")])
     }
 
-    #[test]
-    fn top_level_tag_swaps_with_adjacent_tag() {
-        let l = layout(vec![t("a"), t("b"), t("c")]);
-        assert_eq!(mv(&l, tid("b"), Up).unwrap(), "b a c");
-        assert_eq!(mv(&l, tid("b"), Down).unwrap(), "a c b");
-    }
-
-    #[test]
-    fn top_level_tag_at_the_edges_cannot_move() {
-        let l = layout(vec![t("a"), t("b")]);
-        assert_eq!(mv(&l, tid("a"), Up), None);
-        assert_eq!(mv(&l, tid("b"), Down), None);
-    }
-
-    #[test]
-    fn tag_moving_up_enters_the_group_above_at_its_end() {
-        let l = sample();
-        assert_eq!(mv(&l, tid("d"), Up).unwrap(), "a G1[b,c,d] G2[] e");
-    }
-
-    #[test]
-    fn tag_moving_down_enters_the_group_below_at_its_start() {
-        let l = sample();
-        assert_eq!(mv(&l, tid("a"), Down).unwrap(), "G1[a,b,c] d G2[] e");
-    }
-
-    #[test]
-    fn tag_can_enter_an_empty_group_from_both_sides() {
-        let l = sample();
-        assert_eq!(mv(&l, tid("e"), Up).unwrap(), "a G1[b,c] d G2[e]");
-        let l = layout(vec![g(2, &[]), t("e")]);
-        assert_eq!(mv(&l, tid("e"), Up).unwrap(), "G2[e]");
-        let l = layout(vec![t("e"), g(2, &[])]);
-        assert_eq!(mv(&l, tid("e"), Down).unwrap(), "G2[e]");
-    }
-
-    #[test]
-    fn tag_in_group_swaps_inside_and_leaves_at_the_edges() {
-        let l = layout(vec![t("a"), g(1, &["b", "c", "d"]), t("e")]);
-        assert_eq!(mv(&l, tid("c"), Up).unwrap(), "a G1[c,b,d] e");
-        assert_eq!(mv(&l, tid("c"), Down).unwrap(), "a G1[b,d,c] e");
-        // first member up: out above the group
-        assert_eq!(mv(&l, tid("b"), Up).unwrap(), "a b G1[c,d] e");
-        // last member down: out below the group
-        assert_eq!(mv(&l, tid("d"), Down).unwrap(), "a G1[b,c] d e");
-    }
-
-    #[test]
-    fn leaving_a_group_at_the_list_edge_still_works() {
-        let l = layout(vec![g(1, &["a", "b"])]);
-        assert_eq!(mv(&l, tid("a"), Up).unwrap(), "a G1[b]");
-        assert_eq!(mv(&l, tid("b"), Down).unwrap(), "G1[a] b");
-    }
-
-    #[test]
-    fn group_swaps_with_neighbours_carrying_its_tags() {
-        let l = sample();
-        assert_eq!(mv(&l, ItemRef::Group(1), Up).unwrap(), "G1[b,c] a d G2[] e");
-        assert_eq!(
-            mv(&l, ItemRef::Group(1), Down).unwrap(),
-            "a d G1[b,c] G2[] e"
-        );
-        assert_eq!(
-            mv(&l, ItemRef::Group(2), Down).unwrap(),
-            "a G1[b,c] d e G2[]"
-        );
-        let two = layout(vec![g(1, &["b"]), g(2, &[])]);
-        assert_eq!(mv(&two, ItemRef::Group(1), Down).unwrap(), "G2[] G1[b]");
-    }
-
-    #[test]
-    fn group_at_the_edges_cannot_move() {
-        let l = layout(vec![g(1, &["a"]), t("b"), g(2, &[])]);
-        assert_eq!(mv(&l, ItemRef::Group(1), Up), None);
-        assert_eq!(mv(&l, ItemRef::Group(2), Down), None);
-    }
-
-    #[test]
-    fn unknown_items_cannot_move() {
-        let l = sample();
-        assert_eq!(mv(&l, ItemRef::Tag(9999), Up), None);
-        assert_eq!(mv(&l, ItemRef::Group(9999), Down), None);
-        assert_eq!(move_item(&TagLayout::default(), tid("a"), Up), None);
-    }
-
-    #[test]
-    fn up_then_down_restores_the_layout_for_every_item() {
-        let l = sample();
-        let mut refs: Vec<ItemRef> = flatten(&l).iter().map(|t| ItemRef::Tag(t.id)).collect();
-        refs.push(ItemRef::Group(1));
-        refs.push(ItemRef::Group(2));
-        for r in refs {
-            if let Some(up) = move_item(&l, r, Up) {
-                assert_eq!(move_item(&up, r, Down).as_ref(), Some(&l), "{r:?} up/down");
-            }
-            if let Some(down) = move_item(&l, r, Down) {
-                assert_eq!(move_item(&down, r, Up).as_ref(), Some(&l), "{r:?} down/up");
-            }
-        }
-    }
-
-    #[test]
-    fn moves_never_add_or_drop_tags_or_groups() {
-        let l = sample();
-        let before = sorted_tag_ids(&l);
-        let mut refs: Vec<ItemRef> = before.iter().map(|&i| ItemRef::Tag(i)).collect();
-        refs.push(ItemRef::Group(1));
-        refs.push(ItemRef::Group(2));
-        for r in refs {
-            for d in [Up, Down] {
-                if let Some(m) = move_item(&l, r, d) {
-                    assert_eq!(sorted_tag_ids(&m), before);
-                    let groups = m
-                        .items
-                        .iter()
-                        .filter(|i| matches!(i, LayoutItem::Group(_)))
-                        .count();
-                    assert_eq!(groups, 2);
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn repeated_down_walks_a_tag_through_every_position() {
-        let mut l = layout(vec![t("a"), g(1, &["b"]), t("c")]);
-        let mut seen = vec![show(&l)];
-        while let Some(next) = move_item(&l, tid("a"), Down) {
-            l = next;
-            seen.push(show(&l));
-        }
-        assert_eq!(
-            seen,
-            [
-                "a G1[b] c",
-                "G1[a,b] c",
-                "G1[b,a] c",
-                "G1[b] a c",
-                "G1[b] c a"
-            ]
-        );
-    }
-
     fn to(
         l: &TagLayout,
         item: ItemRef,
         group: Option<i64>,
         before: Option<ItemRef>,
     ) -> Option<String> {
-        move_item_to(l, item, group, before).map(|l| show(&l))
+        move_items_to(l, &[item], group, before).map(|l| show(&l))
+    }
+
+    fn many(
+        l: &TagLayout,
+        names: &[&str],
+        group: Option<i64>,
+        before: Option<ItemRef>,
+    ) -> Option<String> {
+        let moved: Vec<ItemRef> = names.iter().map(|n| tid(n)).collect();
+        move_items_to(l, &moved, group, before).map(|l| show(&l))
+    }
+
+    #[test]
+    fn several_tags_arrive_together_in_display_order_from_any_group() {
+        let l = sample();
+        // named out of order; a, c, e are shown in this order
+        assert_eq!(
+            many(&l, &["e", "c", "a"], None, Some(tid("d"))).unwrap(),
+            "G1[b] a c e d G2[]"
+        );
+        assert_eq!(
+            many(&l, &["e", "a"], Some(2), None).unwrap(),
+            "G1[b,c] d G2[a,e]"
+        );
+        assert_eq!(
+            many(&l, &["d", "a"], Some(1), Some(tid("c"))).unwrap(),
+            "G1[b,a,d,c] G2[] e"
+        );
+        assert_eq!(
+            many(&l, &["b", "c"], None, None).unwrap(),
+            "a G1[] d G2[] e b c"
+        );
+        // naming a tag twice moves it once
+        assert_eq!(
+            many(&l, &["a", "a"], None, None).unwrap(),
+            "G1[b,c] d G2[] e a"
+        );
+    }
+
+    #[test]
+    fn a_destination_among_the_moved_items_means_the_next_one_that_stays() {
+        let l = sample();
+        assert_eq!(
+            many(&l, &["a", "d"], None, Some(tid("d"))).unwrap(),
+            "G1[b,c] a d G2[] e"
+        );
+        assert_eq!(
+            many(&l, &["e", "b"], Some(1), Some(tid("b"))).unwrap(),
+            "a G1[b,e,c] d G2[]"
+        );
+        // nothing stays after it: the end of the destination
+        assert_eq!(
+            many(&l, &["a", "e"], None, Some(tid("e"))).unwrap(),
+            "G1[b,c] d G2[] a e"
+        );
+        assert_eq!(many(&l, &["b", "c"], Some(1), Some(tid("b"))), None);
+    }
+
+    #[test]
+    fn several_items_with_an_unknown_one_or_a_group_move_nothing() {
+        let l = sample();
+        let unknown = [tid("a"), ItemRef::Tag(9999)];
+        assert_eq!(move_items_to(&l, &unknown, None, None), None);
+        let with_group = [tid("a"), ItemRef::Group(1)];
+        assert_eq!(move_items_to(&l, &with_group, None, None), None);
+        let groups = [ItemRef::Group(1), ItemRef::Group(2)];
+        assert_eq!(move_items_to(&l, &groups, None, None), None);
+        assert_eq!(move_items_to(&l, &[], None, None), None);
     }
 
     #[test]
@@ -676,6 +554,75 @@ mod tests {
         assert_eq!(to(&l, tid("a"), None, Some(tid("b"))), None);
         assert_eq!(to(&l, tid("a"), Some(1), Some(tid("d"))), None);
         assert_eq!(to(&l, tid("a"), Some(1), Some(ItemRef::Group(2))), None);
+    }
+
+    #[test]
+    fn tags_from_two_groups_move_together() {
+        let l = layout(vec![t("a"), g(1, &["b", "c"]), g(2, &["d", "e"]), t("f")]);
+        assert_eq!(
+            many(&l, &["d", "b"], None, None).unwrap(),
+            "a G1[c] G2[e] f b d"
+        );
+        assert_eq!(
+            many(&l, &["e", "c"], Some(1), Some(tid("b"))).unwrap(),
+            "a G1[c,e,b] G2[d] f"
+        );
+        assert_eq!(
+            many(&l, &["b", "d"], Some(2), Some(tid("e"))).unwrap(),
+            "a G1[c] G2[b,d,e] f"
+        );
+    }
+
+    /// Every choice of items against every destination, valid or not.
+    #[test]
+    fn no_move_loses_or_duplicates_anything() {
+        fn contents(l: &TagLayout) -> Vec<ItemRef> {
+            let mut all = display_order(l);
+            all.sort_by_key(|x| match *x {
+                ItemRef::Tag(id) => (0, id),
+                ItemRef::Group(id) => (1, id),
+            });
+            all
+        }
+        let l = layout(vec![
+            t("a"),
+            g(1, &["b", "c"]),
+            g(2, &["d"]),
+            g(3, &[]),
+            t("e"),
+        ]);
+        let tags: Vec<ItemRef> = flatten(&l).iter().map(|t| ItemRef::Tag(t.id)).collect();
+        let mut choices: Vec<Vec<ItemRef>> = (1..1u32 << tags.len())
+            .map(|mask| {
+                (0..tags.len())
+                    .filter(|i| mask & (1 << i) != 0)
+                    .map(|i| tags[i])
+                    .collect()
+            })
+            .collect();
+        choices.extend([1, 2, 3].map(|id| vec![ItemRef::Group(id)]));
+        let groups = [None, Some(1), Some(2), Some(3), Some(99)];
+        let befores: Vec<Option<ItemRef>> = std::iter::once(None)
+            .chain(display_order(&l).into_iter().map(Some))
+            .collect();
+
+        let mut moves = 0;
+        for moved in &choices {
+            for &group in &groups {
+                for &before in &befores {
+                    if let Some(next) = move_items_to(&l, moved, group, before) {
+                        assert_eq!(
+                            contents(&next),
+                            contents(&l),
+                            "{moved:?} to {group:?} before {before:?}: {}",
+                            show(&next)
+                        );
+                        moves += 1;
+                    }
+                }
+            }
+        }
+        assert!(moves > 100, "only {moves} moves were exercised");
     }
 
     #[test]
@@ -850,8 +797,5 @@ mod tests {
         assert_eq!(ItemRef::parse("tag", 1), Some(ItemRef::Tag(1)));
         assert_eq!(ItemRef::parse("group", 2), Some(ItemRef::Group(2)));
         assert_eq!(ItemRef::parse("Tag", 1), None);
-        assert_eq!(Direction::parse("up"), Some(Up));
-        assert_eq!(Direction::parse("down"), Some(Down));
-        assert_eq!(Direction::parse("left"), None);
     }
 }

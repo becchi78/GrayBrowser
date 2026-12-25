@@ -8,6 +8,8 @@ export interface DragRow<R> {
   /** 移動の対象・移動先の指定に使う値。 */
   ref: R;
   isGroup: boolean;
+  /** ドラッグ中にカーソルの上に出す名前。 */
+  label: string;
   /** 中の項目は入っているグループ、グループの見出しは自身の id、他は null。 */
   groupId: number | null;
 }
@@ -76,25 +78,69 @@ export function findDropTarget<R>(
   return { groupId, before, lineY: row.bottom };
 }
 
-/** `target` が、いまの位置と同じ(移しても何も変わらない)か。 */
-export function isCurrentPosition<R>(
-  rows: readonly DragRow<R>[],
-  dragged: DragRow<R>,
-  target: DropTarget<R>,
-): boolean {
-  const index = rows.findIndex((row) => row.key === dragged.key);
-  if (index < 0) return false;
-  // いまの位置を「どのグループの、どの項目の前か」で表す。
-  const groupId = dragged.isGroup ? null : dragged.groupId;
-  const next = rows
-    .slice(index + 1)
-    .find((row) => (groupId === null ? isTopLevel(row) : !row.isGroup && row.groupId === groupId));
-  if (target.groupId !== groupId) return false;
-  return target.before === dragged.ref || target.before === (next?.ref ?? null);
+/** 行が、`groupId` のグループの直下(null は一覧の直下)にあるか。 */
+function isIn<R>(row: DragRow<R>, groupId: number | null): boolean {
+  return groupId === null ? isTopLevel(row) : !row.isGroup && row.groupId === groupId;
 }
 
-/** 行の class に、掴めること(`dragKey` があるとき)と、ドラッグ中であることを足す。 */
-export function dragRowClass(base: string, dragKey?: string, dragged?: boolean): string {
-  if (dragKey === undefined) return base;
-  return dragged ? `${base} drag-row drag-row--dragged` : `${base} drag-row`;
+/**
+ * 移動先の「この項目の前」が移動する行自身なら、その後ろにある、動かない項目に
+ * 読み替える。線の位置は変えない。`moving` は移動する行のキー。
+ */
+export function skipMoving<R>(
+  rows: readonly DragRow<R>[],
+  target: DropTarget<R>,
+  moving: ReadonlySet<string>,
+): DropTarget<R> {
+  if (target.before === null) return target;
+  const index = rows.findIndex((row) => row.ref === target.before);
+  if (index < 0 || !moving.has(rows[index].key)) return target;
+  const next = rows
+    .slice(index + 1)
+    .find((row) => !moving.has(row.key) && isIn(row, target.groupId));
+  return { ...target, before: next?.ref ?? null };
+}
+
+/**
+ * `moving` の行を `target` へ移しても、並びもグループも変わらないか。`target` は
+ * `skipMoving` を通したもの。グループを動かすときの `moving` は、見出しと中の行。
+ */
+export function isUnchanged<R>(
+  rows: readonly DragRow<R>[],
+  moving: ReadonlySet<string>,
+  target: DropTarget<R>,
+): boolean {
+  const moved = rows.filter((row) => moving.has(row.key));
+  const rest = rows.filter((row) => !moving.has(row.key));
+  const movesGroup = moved.some((row) => row.isGroup);
+  let at = rest.length;
+  if (target.before !== null) {
+    at = rest.findIndex((row) => row.ref === target.before);
+  } else if (target.groupId !== null) {
+    // グループの末尾。見出し自身も groupId を持つので、空のグループでも決まる。
+    at = rest.reduce((last, row, i) => (row.groupId === target.groupId ? i + 1 : last), at);
+  }
+  const next = [
+    ...rest.slice(0, at),
+    ...moved.map((row) => (movesGroup ? row : { ...row, groupId: target.groupId })),
+    ...rest.slice(at),
+  ];
+  return next.every((row, i) => row.key === rows[i].key && row.groupId === rows[i].groupId);
+}
+
+/** 行の class に、掴めること、選択中、ドラッグ中であることを足す。 */
+export function dragRowClass(
+  base: string,
+  dragKey?: string,
+  dragged?: boolean,
+  selected?: boolean,
+): string {
+  return [
+    base,
+    dragKey !== undefined && "drag-row",
+    selected && "drag-row--selected",
+    dragged && "drag-row--dragged",
+  ]
+    .filter(Boolean)
+    .join(" ");
 }

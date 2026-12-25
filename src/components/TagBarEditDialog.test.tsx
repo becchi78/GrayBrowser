@@ -3,6 +3,7 @@
 import { beforeEach, expect, test, vi } from "vitest";
 import { screen, waitFor, within } from "@testing-library/react";
 import * as api from "../api";
+import { dragTo, lowerHalf, stubDragLayout, upperHalf } from "../testing/dragList";
 import { never } from "../testing/async";
 import { renderWithProviders } from "../testing/render";
 import type { TagLayoutItemDto } from "../types";
@@ -10,7 +11,7 @@ import { TagBarEditDialog } from "./TagBarEditDialog";
 
 vi.mock("../api", () => ({
   getTagLayout: vi.fn(),
-  moveTagLayoutItem: vi.fn(),
+  moveTagLayoutItemTo: vi.fn(),
   createTagGroup: vi.fn(),
   renameTag: vi.fn(),
   renameTagGroup: vi.fn(),
@@ -67,9 +68,13 @@ async function renderDialog(
   return { ...view, onClose, onChanged, onTagDeleted };
 }
 
+/** 行は 0:猫 1:[動物] 2:鳥 3:魚 4:犬。猫を犬の後ろ(末尾)へドラッグする。 */
+const moveCatToEnd = () => dragTo(screen.getByText("猫"), upperHalf(0), lowerHalf(4));
+
 beforeEach(() => {
+  stubDragLayout();
   vi.mocked(api.getTagLayout).mockResolvedValue(LAYOUT);
-  vi.mocked(api.moveTagLayoutItem).mockResolvedValue(LAYOUT);
+  vi.mocked(api.moveTagLayoutItemTo).mockResolvedValue(LAYOUT);
 });
 
 test("トップレベルのタグとグループが並び順どおりに混在し、グループ内の行はインデントのクラスを持つ", async () => {
@@ -85,63 +90,39 @@ test("トップレベルのタグとグループが並び順どおりに混在�
   ]);
 });
 
-test("タグの ↓ は moveTagLayoutItem('tag', id, 'down') を呼び、返った並びで表示が変わり onChanged が呼ばれる", async () => {
-  const { user, onChanged } = await renderDialog();
-  vi.mocked(api.moveTagLayoutItem).mockResolvedValue([
+test("タグをドラッグすると保存し、返った並びで表示が変わり onChanged が呼ばれる", async () => {
+  const { onChanged } = await renderDialog();
+  vi.mocked(api.moveTagLayoutItemTo).mockResolvedValue([
     group(10, "動物", [
       [3, "鳥"],
       [4, "魚"],
     ]),
-    tag(1, "猫", 2),
     tag(2, "犬", 1),
+    tag(1, "猫", 2),
   ]);
 
-  await user.click(screen.getAllByTestId("tag-bar-edit-move-down-btn")[0]);
+  await moveCatToEnd();
 
   await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
-  expect(api.moveTagLayoutItem).toHaveBeenCalledWith("tag", 1, "down");
-  expect(rows()).toEqual(["[動物]", "鳥", "魚", "猫", "犬"]);
-});
-
-test("グループの ↑ は moveTagLayoutItem('group', id, 'up') を呼び、返った並びで表示が変わる", async () => {
-  const { user, onChanged } = await renderDialog();
-  vi.mocked(api.moveTagLayoutItem).mockResolvedValue([
-    group(10, "動物", [
-      [3, "鳥"],
-      [4, "魚"],
-    ]),
-    tag(1, "猫", 2),
-    tag(2, "犬", 1),
-  ]);
-
-  await user.click(screen.getByTestId("tag-bar-edit-group-move-up-btn"));
-
-  await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
-  expect(api.moveTagLayoutItem).toHaveBeenCalledWith("group", 10, "up");
-  expect(rows()[0]).toBe("[動物]");
+  expect(api.moveTagLayoutItemTo).toHaveBeenCalledWith([{ kind: "tag", id: 1 }], null, null);
+  expect(rows()).toEqual(["[動物]", "鳥", "魚", "犬", "猫"]);
 });
 
 test("移動に失敗すると、表示は変わらずエラーが出て、onChanged は呼ばれない", async () => {
-  vi.mocked(api.moveTagLayoutItem).mockRejectedValue("保存に失敗");
-  const { user, onChanged } = await renderDialog();
+  vi.mocked(api.moveTagLayoutItemTo).mockRejectedValue("保存に失敗");
+  const { onChanged } = await renderDialog();
 
-  await user.click(screen.getAllByTestId("tag-bar-edit-move-down-btn")[0]);
+  await moveCatToEnd();
 
   expect(await screen.findByTestId("tag-bar-edit-error")).toHaveTextContent("保存に失敗");
   expect(rows()).toEqual(["猫", "[動物]", "鳥", "魚", "犬"]);
   expect(onChanged).not.toHaveBeenCalled();
 });
 
-test("↑↓ はトップレベルの先頭の ↑ と末尾の ↓ だけ無効で、グループ内のタグは常に有効", async () => {
+test("↑↓ のボタンは無い", async () => {
   await renderDialog();
 
-  // タグ行は 猫, 鳥, 魚, 犬 の順
-  const disabled = (id: string) =>
-    screen.getAllByTestId(id).map((b) => (b as HTMLButtonElement).disabled);
-  expect(disabled("tag-bar-edit-move-up-btn")).toEqual([true, false, false, false]);
-  expect(disabled("tag-bar-edit-move-down-btn")).toEqual([false, false, false, true]);
-  expect(screen.getByTestId("tag-bar-edit-group-move-up-btn")).toBeEnabled();
-  expect(screen.getByTestId("tag-bar-edit-group-move-down-btn")).toBeEnabled();
+  expect(screen.queryByRole("button", { name: /へ移動/ })).toBeNull();
 });
 
 test("タグとグループの削除ボタンには、ゴミ箱アイコンが出る", async () => {
@@ -155,37 +136,17 @@ test("タグとグループの削除ボタンには、ゴミ箱アイコンが�
   }
 });
 
-test("先頭のグループは ↑ が無効", async () => {
-  vi.mocked(api.getTagLayout).mockResolvedValue([group(10, "動物"), tag(1, "猫")]);
+test("保存中は、編集・削除・追加・閉じるのボタンが押せない", async () => {
+  vi.mocked(api.moveTagLayoutItemTo).mockReturnValue(never());
   await renderDialog();
 
-  expect(screen.getByTestId("tag-bar-edit-group-move-up-btn")).toBeDisabled();
-  expect(screen.getByTestId("tag-bar-edit-group-move-down-btn")).toBeEnabled();
-});
-
-test("末尾のグループは ↓ が無効", async () => {
-  vi.mocked(api.getTagLayout).mockResolvedValue([tag(1, "猫"), group(10, "動物")]);
-  await renderDialog();
-
-  expect(screen.getByTestId("tag-bar-edit-group-move-down-btn")).toBeDisabled();
-  expect(screen.getByTestId("tag-bar-edit-group-move-up-btn")).toBeEnabled();
-});
-
-test("保存中は、移動・編集・削除・追加・閉じるのボタンが押せない", async () => {
-  vi.mocked(api.moveTagLayoutItem).mockReturnValue(never());
-  const { user } = await renderDialog();
-
-  await user.click(screen.getAllByTestId("tag-bar-edit-move-down-btn")[0]);
+  await moveCatToEnd();
 
   await waitFor(() => expect(screen.getByTestId("tag-bar-edit-close-btn")).toBeDisabled());
   expect(screen.getByTestId("tag-bar-edit-add-group-btn")).toBeDisabled();
   for (const id of [
-    "tag-bar-edit-move-up-btn",
-    "tag-bar-edit-move-down-btn",
     "tag-bar-edit-delete-btn",
     "tag-bar-edit-tag-edit-btn",
-    "tag-bar-edit-group-move-up-btn",
-    "tag-bar-edit-group-move-down-btn",
     "tag-bar-edit-group-edit-btn",
     "tag-bar-edit-group-delete-btn",
   ]) {
@@ -315,8 +276,6 @@ test("✎ ボタンは、名前とゴミ箱の間にあり、「タグ名を編�
   const row = screen.getAllByTestId("tag-bar-edit-row")[0];
   const buttons = within(row).getAllByRole("button");
   expect(buttons.map((b) => b.getAttribute("aria-label"))).toEqual([
-    "上へ移動",
-    "下へ移動",
     "タグ名を編集",
     "タグを削除",
   ]);

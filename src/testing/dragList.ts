@@ -1,4 +1,4 @@
-import { fireEvent } from "@testing-library/react";
+import { act, fireEvent } from "@testing-library/react";
 import { vi } from "vitest";
 
 /**
@@ -32,4 +32,20 @@ export function moveTo(y: number) {
 
 export function release(y: number) {
   fireEvent.pointerUp(window, { ...pointer, buttons: 0, clientY: y });
+}
+
+/** 行を掴んで `toY` で離す。直後の click を抑える処理が終わるまで待つ。 */
+export async function dragTo(element: Element, fromY: number, toY: number) {
+  press(element, fromY);
+  moveTo(toY);
+  release(toY);
+  await act(() => new Promise<void>((resolve) => setTimeout(resolve, 0)));
+}
+
+/** 動かさずに押して離す(行のクリック)。ブラウザと同じく、続けて click も届く。 */
+export async function tap(element: Element, keys: { ctrlKey?: boolean; shiftKey?: boolean } = {}) {
+  fireEvent.pointerDown(element, { ...pointer, ...keys, clientY: 5 });
+  fireEvent.pointerUp(window, { ...pointer, ...keys, buttons: 0, clientY: 5 });
+  fireEvent.click(element, keys);
+  await act(() => new Promise<void>((resolve) => setTimeout(resolve, 0)));
 }

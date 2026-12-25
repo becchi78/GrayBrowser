@@ -4,7 +4,6 @@ import {
   deleteTag,
   deleteTagGroup,
   getTagLayout,
-  moveTagLayoutItem,
   moveTagLayoutItemTo,
   renameTag,
   renameTagGroup,
@@ -34,29 +33,34 @@ interface Props {
 type TagRef = { kind: "tag" | "group"; id: number };
 
 function dragRows(layout: TagLayoutItemDto[]): DragRow<TagRef>[] {
-  const tagRow = (id: number, groupId: number | null): DragRow<TagRef> => ({
+  const tagRow = (
+    { id, name }: { id: number; name: string },
+    groupId: number | null,
+  ): DragRow<TagRef> => ({
     key: `tag:${id}`,
     ref: { kind: "tag", id },
+    label: name,
     isGroup: false,
     groupId,
   });
   return layout.flatMap((item) =>
     item.kind === "tag"
-      ? [tagRow(item.id, null)]
+      ? [tagRow(item, null)]
       : [
           {
             key: `group:${item.id}`,
             ref: { kind: "group", id: item.id } as const,
+            label: item.name,
             isGroup: true,
             groupId: item.id,
           },
-          ...item.tags.map((tag) => tagRow(tag.id, item.id)),
+          ...item.tags.map((tag) => tagRow(tag, item.id)),
         ],
   );
 }
 
-// Every change is saved immediately, same convention as FolderDialog's
-// handleMove. Where to move an item (including in and out of a group) is decided
+// Every change is saved immediately, same convention as FolderDialog.
+// Where to move an item (including in and out of a group) is decided
 // by the backend, which returns the whole new layout; replacing the display with
 // that result keeps it equal to the persisted state. On failure the displayed
 // layout is left untouched, which is exactly the persisted one.
@@ -101,11 +105,11 @@ function TagBarEditDialogBody({ onClose, onChanged, onTagDeleted }: Omit<Props, 
 
   const busy = saving || deleting;
 
-  async function handleMove(kind: "tag" | "group", id: number, direction: "up" | "down") {
+  async function handleDrop(items: TagRef[], groupId: number | null, before: TagRef | null) {
     setError(null);
     setSaving(true);
     try {
-      setLayout(await moveTagLayoutItem(kind, id, direction));
+      setLayout(await moveTagLayoutItemTo(items, groupId, before));
       onChanged();
     } catch (e) {
       setError(errorText(e));
@@ -114,27 +118,15 @@ function TagBarEditDialogBody({ onClose, onChanged, onTagDeleted }: Omit<Props, 
     }
   }
 
-  async function handleDrop(item: TagRef, groupId: number | null, before: TagRef | null) {
-    setError(null);
-    setSaving(true);
-    try {
-      setLayout(await moveTagLayoutItemTo(item.kind, item.id, groupId, before));
-      onChanged();
-    } catch (e) {
-      setError(errorText(e));
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  const canDrag =
-    !busy && editing === null && deleteTarget === null && groupDeleteTarget === null;
-  const { onPointerDown, dragKey, dragging, indicator } = useDragReorder({
+  const confirming = deleteTarget !== null || groupDeleteTarget !== null;
+  const canDrag = !busy && editing === null && !confirming;
+  const { onPointerDown, rowProps, dragging, overlay } = useDragReorder({
+    open: true,
     rows: dragRows(layout),
     enabled: canDrag,
+    covered: confirming,
     onDrop: handleDrop,
   });
-  const keyFor = (key: string) => (canDrag ? key : undefined);
 
   function startCreate() {
     setEditing(null);
@@ -222,8 +214,6 @@ function TagBarEditDialogBody({ onClose, onChanged, onTagDeleted }: Omit<Props, 
     }
   }
 
-  const lastIndex = layout.length - 1;
-
   // ConfirmDialog sits beside (not inside) the ModalShell; see ModalShell for why.
   return (
     <>
@@ -282,22 +272,18 @@ function TagBarEditDialogBody({ onClose, onChanged, onTagDeleted }: Omit<Props, 
             data-testid="tag-bar-edit-list"
             onPointerDown={onPointerDown}
           >
-            {layout.map((item, index) => {
+            {layout.map((item) => {
               if (item.kind === "tag") {
                 return (
                   <TagRow
                     key={`tag-${item.id}`}
-                    dragKey={keyFor(`tag:${item.id}`)}
-                    dragged={dragKey === `tag:${item.id}`}
+                    {...rowProps(`tag:${item.id}`)}
                     tag={item}
                     grouped={false}
-                    disableUp={index === 0}
-                    disableDown={index === lastIndex}
                     busy={busy}
                     editing={editing?.kind === "tag" && editing.id === item.id}
                     editingValue={editingValue}
                     editError={editError}
-                    onMove={(direction) => handleMove("tag", item.id, direction)}
                     onStartEdit={() => startEdit("tag", item.id, item.name)}
                     onDelete={() => setDeleteTarget(item)}
                     onEditingValueChange={setEditingValue}
@@ -310,39 +296,28 @@ function TagBarEditDialogBody({ onClose, onChanged, onTagDeleted }: Omit<Props, 
                 // 見出しと中のタグは、同じ平らな <ul> の兄弟の <li> にする(インデントはクラスで付ける)。
                 <Fragment key={`group-${item.id}`}>
                     <TagGroupRow
-                      dragKey={keyFor(`group:${item.id}`)}
-                      dragged={dragKey === `group:${item.id}`}
+                      {...rowProps(`group:${item.id}`)}
                       name={item.name}
-                      disableUp={index === 0}
-                      disableDown={index === lastIndex}
                       busy={busy}
                       editing={editing?.kind === "group" && editing.id === item.id}
                       editingValue={editingValue}
                       editError={editError}
-                      onMove={(direction) => handleMove("group", item.id, direction)}
                       onStartEdit={() => startEdit("group", item.id, item.name)}
                       onDelete={() => setGroupDeleteTarget(item.id)}
                       onEditingValueChange={setEditingValue}
                       onSaveEdit={handleSaveEdit}
                       onCancelEdit={() => setEditing(null)}
                     />
-                    {/* グループの中のタグの ↑↓ は、端でもグループの外へ出られるので常に有効。 */}
                     {item.tags.map((tag) => (
                       <TagRow
                         key={`tag-${tag.id}`}
-                        dragKey={keyFor(`tag:${tag.id}`)}
-                        dragged={
-                          dragKey === `tag:${tag.id}` || dragKey === `group:${item.id}`
-                        }
+                        {...rowProps(`tag:${tag.id}`)}
                         tag={tag}
                         grouped
-                        disableUp={false}
-                        disableDown={false}
                         busy={busy}
                         editing={editing?.kind === "tag" && editing.id === tag.id}
                         editingValue={editingValue}
                         editError={editError}
-                        onMove={(direction) => handleMove("tag", tag.id, direction)}
                         onStartEdit={() => startEdit("tag", tag.id, tag.name)}
                         onDelete={() => setDeleteTarget(tag)}
                         onEditingValueChange={setEditingValue}
@@ -379,7 +354,7 @@ function TagBarEditDialogBody({ onClose, onChanged, onTagDeleted }: Omit<Props, 
           </button>
         </div>
       </ModalShell>
-      {indicator}
+      {overlay}
       <ConfirmDialog
         open={deleteTarget !== null}
         title="タグを削除"

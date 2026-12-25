@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { findDropTarget, isCurrentPosition, type MeasuredRow } from "./dragReorder.ts";
+import {
+  findDropTarget,
+  isUnchanged,
+  skipMoving,
+  type DropTarget,
+  type MeasuredRow,
+} from "./dragReorder.ts";
 
 // "a" は一覧の直下の項目、"G1" はグループの見出し、"b:1" はグループ1の中の項目。
 // 行は高さ20で隙間なく並ぶ。
@@ -11,6 +17,7 @@ function rows(...specs: string[]): MeasuredRow<string>[] {
     return {
       key: name,
       ref: name,
+      label: name,
       isGroup,
       groupId: isGroup ? Number(name.slice(1)) : group ? Number(group) : null,
       top: i * 20,
@@ -92,9 +99,30 @@ describe("findDropTarget (group)", () => {
   });
 });
 
-describe("isCurrentPosition", () => {
-  const same = (dragged: string, y: number) =>
-    isCurrentPosition(LIST, row(dragged), findDropTarget(LIST, row(dragged), y)!);
+const target = (dragged: string, y: number) => findDropTarget(LIST, row(dragged), y)!;
+const unchanged = (moving: string[], to: DropTarget<string>) => {
+  const keys = new Set(moving);
+  return isUnchanged(LIST, keys, skipMoving(LIST, to, keys));
+};
+
+describe("skipMoving", () => {
+  const before = (moving: string[], y: number) =>
+    skipMoving(LIST, target("a", y), new Set(moving)).before;
+
+  it("keeps a destination that does not move", () => {
+    assert.equal(before(["a"], upper(4)), "d");
+  });
+
+  it("uses the next item that stays in the same container", () => {
+    assert.equal(before(["a", "d"], upper(4)), "G2");
+    assert.equal(before(["b"], lower(1)), "c");
+    assert.equal(before(["b", "c"], lower(1)), null);
+    assert.equal(before(["e"], upper(6)), null);
+  });
+});
+
+describe("isUnchanged", () => {
+  const same = (dragged: string, y: number) => unchanged([dragged], target(dragged, y));
 
   it("is true for both halves of the dragged row and the facing halves of its neighbours", () => {
     for (const y of [upper(4), lower(4), upper(5)]) assert.equal(same("d", y), true, `${y}`);
@@ -110,11 +138,21 @@ describe("isCurrentPosition", () => {
     assert.equal(same("a", lower(1)), false);
     assert.equal(same("b", 500), false); // グループ1から一覧の末尾へ
     assert.equal(same("e", 500), true); // もともと末尾
+    assert.equal(same("d", lower(5)), false); // 空のグループへ
   });
 
   it("treats a group as unchanged within its own block", () => {
-    assert.equal(same("G1", upper(2)), true);
-    assert.equal(same("G1", lower(2)), true);
-    assert.equal(same("G1", lower(4)), false);
+    const block = ["G1", "b", "c"];
+    assert.equal(unchanged(block, target("G1", upper(2))), true);
+    assert.equal(unchanged(block, target("G1", lower(2))), true);
+    assert.equal(unchanged(block, target("G1", lower(4))), false);
+  });
+
+  it("gathers several rows, so it is unchanged only when they are already together", () => {
+    assert.equal(unchanged(["b", "c"], target("b", upper(2))), true);
+    assert.equal(unchanged(["b", "c"], target("b", lower(3))), true);
+    assert.equal(unchanged(["a", "d"], target("a", upper(0))), false);
+    assert.equal(unchanged(["a", "d"], target("a", upper(4))), false);
+    assert.equal(unchanged(["c", "d"], target("c", upper(3))), false);
   });
 });

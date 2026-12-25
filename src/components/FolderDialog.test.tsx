@@ -1,8 +1,10 @@
 // FolderDialog の現状の動作を固定する特性テスト。
 import { beforeEach, expect, test, vi } from "vitest";
 import { act, screen, waitFor, within } from "@testing-library/react";
+import type { UserEvent } from "@testing-library/user-event";
 import * as api from "../api";
 import { deferred, never } from "../testing/async";
+import { dragTo, lowerHalf, stubDragLayout, upperHalf } from "../testing/dragList";
 import { renderWithProviders } from "../testing/render";
 import type { FolderLayoutItemDto, RenameWatchFolderResult, ScanSummary } from "../types";
 import { FolderDialog } from "./FolderDialog";
@@ -13,7 +15,7 @@ vi.mock("../api", () => ({
   deleteFolderGroup: vi.fn(),
   getFolderLayout: vi.fn(),
   listWatchCheckDisabledFolders: vi.fn(),
-  moveFolderLayoutItem: vi.fn(),
+  moveFolderLayoutItemTo: vi.fn(),
   pickWatchFolders: vi.fn(),
   removeWatchFolder: vi.fn(),
   renameFolderGroup: vi.fn(),
@@ -50,6 +52,7 @@ const nextLayout = (...paths: string[]) =>
 beforeEach(() => {
   // 失敗の経路では console.error に出すだけなので、テストの出力を汚さないよう黙らせる。
   vi.spyOn(console, "error").mockImplementation(() => {});
+  stubDragLayout();
   nextLayout("A", "B", "C");
   vi.mocked(api.listWatchCheckDisabledFolders).mockResolvedValue([]);
 });
@@ -86,6 +89,11 @@ const row = (path: string) => {
 };
 const inRow = (path: string, testId: string) => within(row(path)).getByTestId(testId);
 const checkbox = (path: string) => inRow(path, "folder-row-check-toggle") as HTMLInputElement;
+/** 上から並ぶ A, B, C の行を、1つ下の行の後ろへドラッグする。 */
+const moveAfterNext = (path: string) => {
+  const index = rows().indexOf(row(path));
+  return dragTo(row(path), upperHalf(index), lowerHalf(index + 1));
+};
 const addButton = () => screen.getByTestId("folder-dialog-add-btn");
 const scanButton = () => screen.getByTestId("folder-dialog-scan-btn");
 const orderCheckError = () => screen.queryByTestId("folder-dialog-order-check-error");
@@ -188,10 +196,10 @@ test("閉じたあとに届いたチェック状態は捨て、開き直した�
 });
 
 test("開き直したときは、前回のエラー表示を消す", async () => {
-  vi.mocked(api.moveFolderLayoutItem).mockRejectedValue("rejected order");
-  const { user, setOpen } = await renderOpen();
+  vi.mocked(api.moveFolderLayoutItemTo).mockRejectedValue("rejected order");
+  const { setOpen } = await renderOpen();
 
-  await user.click(inRow("A", "folder-row-move-down-btn"));
+  await moveAfterNext("A");
   await waitFor(() => expect(orderCheckError()).toHaveTextContent("rejected order"));
 
   setOpen(false);
@@ -204,10 +212,10 @@ test("開き直したときは、前回のエラー表示を消す", async () =>
 // 前回の並べ替えの失敗は、開き直した時点では過去の操作の結果で、いまの一覧とは
 // 対応しない。取得の成否を待たずに消し、取得が失敗したときは、その失敗だけを出す。
 test("開き直したときに一覧の取得が失敗したら、前回のエラーを消し、取得失敗のエラーだけを出す", async () => {
-  vi.mocked(api.moveFolderLayoutItem).mockRejectedValue("rejected order");
-  const { user, setOpen } = await renderOpen();
+  vi.mocked(api.moveFolderLayoutItemTo).mockRejectedValue("rejected order");
+  const { setOpen } = await renderOpen();
 
-  await user.click(inRow("A", "folder-row-move-down-btn"));
+  await moveAfterNext("A");
   await waitFor(() => expect(orderCheckError()).toHaveTextContent("rejected order"));
 
   vi.mocked(api.getFolderLayout).mockRejectedValueOnce(new Error("boom"));
@@ -225,10 +233,10 @@ test("開き直したときに一覧の取得が失敗したら、前回のエ�
 });
 
 test("開き直して一覧の取得を待っているあいだは、前回のエラーが出ていない", async () => {
-  vi.mocked(api.moveFolderLayoutItem).mockRejectedValue("rejected order");
-  const { user, setOpen } = await renderOpen();
+  vi.mocked(api.moveFolderLayoutItemTo).mockRejectedValue("rejected order");
+  const { setOpen } = await renderOpen();
 
-  await user.click(inRow("A", "folder-row-move-down-btn"));
+  await moveAfterNext("A");
   await waitFor(() => expect(orderCheckError()).toHaveTextContent("rejected order"));
 
   vi.mocked(api.getFolderLayout).mockReturnValueOnce(never());
@@ -252,67 +260,60 @@ test("「閉じる」で onClose を呼び、ダイアログの中のクリッ�
 
 // ---- 並べ替え ----
 
-const moveUpBtn = (path: string) => inRow(path, "folder-row-move-up-btn");
-const moveDownBtn = (path: string) => inRow(path, "folder-row-move-down-btn");
+test("ドラッグはパスで対象を指し、返ってきた並びで表示を置き換えて onChanged を呼ぶ", async () => {
+  vi.mocked(api.moveFolderLayoutItemTo).mockResolvedValue(flat("C", "B", "A"));
+  const { onChanged } = await renderOpen();
 
-test("端の行では、↑ または ↓ を押せない", async () => {
-  await renderOpen();
+  await moveAfterNext("A");
 
-  expect(moveUpBtn("A")).toBeDisabled();
-  expect(moveDownBtn("A")).toBeEnabled();
-  expect(moveUpBtn("B")).toBeEnabled();
-  expect(moveDownBtn("B")).toBeEnabled();
-  expect(moveUpBtn("C")).toBeEnabled();
-  expect(moveDownBtn("C")).toBeDisabled();
-});
-
-test("↑↓ はパスで対象を指し、返ってきた並びで表示を置き換えて onChanged を呼ぶ", async () => {
-  vi.mocked(api.moveFolderLayoutItem).mockResolvedValue(flat("C", "B", "A"));
-  const { user, onChanged } = await renderOpen();
-
-  await user.click(moveDownBtn("A"));
-  expect(api.moveFolderLayoutItem).toHaveBeenLastCalledWith({ kind: "folder", path: "A" }, "down");
+  expect(api.moveFolderLayoutItemTo).toHaveBeenLastCalledWith(
+    [{ kind: "folder", path: "A" }],
+    null,
+    { kind: "folder", path: "C" },
+  );
   await waitFor(() => expect(paths()).toEqual(["C", "B", "A"]));
   expect(onChanged).toHaveBeenCalledTimes(1);
+});
 
-  await user.click(moveUpBtn("B"));
-  expect(api.moveFolderLayoutItem).toHaveBeenLastCalledWith({ kind: "folder", path: "B" }, "up");
+test("↑↓ のボタンは無い", async () => {
+  await renderOpen();
+
+  expect(screen.queryByRole("button", { name: /へ移動/ })).toBeNull();
 });
 
 test("保存が拒否されたら表示は変えずにエラーを出し、onChanged は呼ばない", async () => {
-  vi.mocked(api.moveFolderLayoutItem).mockRejectedValue("list changed");
-  const { user, onChanged } = await renderOpen();
+  vi.mocked(api.moveFolderLayoutItemTo).mockRejectedValue("list changed");
+  const { onChanged } = await renderOpen();
 
-  await user.click(moveDownBtn("A"));
+  await moveAfterNext("A");
 
   await waitFor(() => expect(orderCheckError()).toHaveTextContent("list changed"));
   expect(paths()).toEqual(["A", "B", "C"]);
   expect(onChanged).not.toHaveBeenCalled();
-  // 失敗のあとは、また押せる。
-  expect(moveDownBtn("A")).toBeEnabled();
+  // 失敗のあとは、また掴める。
+  expect(row("A")).toHaveClass("drag-row");
 });
 
-test("並べ替えの保存中は、すべての ↑/↓ と追加を押せない", async () => {
+test("並べ替えの保存中は、ドラッグと追加ができない", async () => {
   const save = deferred<FolderLayoutItemDto[]>();
-  vi.mocked(api.moveFolderLayoutItem).mockReturnValue(save.promise);
-  const { user } = await renderOpen();
+  vi.mocked(api.moveFolderLayoutItemTo).mockReturnValue(save.promise);
+  await renderOpen();
 
-  await user.click(moveDownBtn("B"));
+  await moveAfterNext("B");
+  await moveAfterNext("A");
 
   for (const path of ["A", "B", "C"]) {
-    expect(moveUpBtn(path)).toBeDisabled();
-    expect(moveDownBtn(path)).toBeDisabled();
+    expect(row(path)).not.toHaveClass("drag-row");
   }
   expect(addButton()).toBeDisabled();
-  expect(api.moveFolderLayoutItem).toHaveBeenCalledTimes(1);
+  expect(api.moveFolderLayoutItemTo).toHaveBeenCalledTimes(1);
 
   await act(async () => {
     save.resolve(flat("A", "C", "B"));
   });
 
   expect(paths()).toEqual(["A", "C", "B"]);
-  expect(moveDownBtn("A")).toBeEnabled();
-  expect(moveUpBtn("C")).toBeEnabled();
+  expect(row("A")).toHaveClass("drag-row");
   expect(addButton()).toBeEnabled();
 });
 
@@ -328,16 +329,13 @@ async function renderGrouped(layout: FolderLayoutItemDto[], expectRows: number) 
   return renderOpen({ expectRows });
 }
 
-test("グループの見出しと、字下げした中のフォルダを出し、中の ↑↓ は端でも押せる", async () => {
+test("グループの見出しと、字下げした中のフォルダを出す", async () => {
   await renderGrouped([group(1, "g", ["A"]), ...flat("B")], 2);
 
   expect(groupRows()).toHaveLength(1);
   expect(groupRows()[0]).toHaveTextContent("g");
   expect(row("A")).toHaveClass("folder-row--grouped");
   expect(row("B")).not.toHaveClass("folder-row--grouped");
-  expect(moveUpBtn("A")).toBeEnabled();
-  expect(moveDownBtn("A")).toBeEnabled();
-  expect(screen.getByTestId("tag-bar-edit-group-move-up-btn")).toBeDisabled();
 });
 
 test("空のグループだけでも、空の案内ではなく一覧を出す", async () => {
@@ -347,13 +345,13 @@ test("空のグループだけでも、空の案内ではなく一覧を出す",
   expect(screen.queryByText("登録済みのフォルダはありません。")).toBeNull();
 });
 
-test("グループの ↑↓ は id で指す", async () => {
-  vi.mocked(api.moveFolderLayoutItem).mockResolvedValue([...flat("A"), group(1, "g")]);
-  const { user, onChanged } = await renderGrouped([group(1, "g"), ...flat("A")], 1);
+test("グループのドラッグは id で指す", async () => {
+  vi.mocked(api.moveFolderLayoutItemTo).mockResolvedValue([...flat("A"), group(1, "g")]);
+  const { onChanged } = await renderGrouped([group(1, "g"), ...flat("A")], 1);
 
-  await user.click(screen.getByTestId("tag-bar-edit-group-move-down-btn"));
+  await dragTo(groupRows()[0], upperHalf(0), lowerHalf(1));
 
-  expect(api.moveFolderLayoutItem).toHaveBeenCalledWith({ kind: "group", id: 1 }, "down");
+  expect(api.moveFolderLayoutItemTo).toHaveBeenCalledWith([{ kind: "group", id: 1 }], null, null);
   await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
 });
 
@@ -495,10 +493,10 @@ test.each([
     // 1回目は失敗させてエラーを出し、2回目は終わらせない。
     arm: () =>
       vi
-        .mocked(api.moveFolderLayoutItem)
+        .mocked(api.moveFolderLayoutItemTo)
         .mockRejectedValueOnce("list changed")
         .mockReturnValueOnce(never()),
-    target: () => inRow("A", "folder-row-move-down-btn"),
+    act: () => moveAfterNext("A"),
   },
   {
     name: "更新チェックの切り替え",
@@ -507,16 +505,16 @@ test.each([
         .mocked(api.setWatchFolderCheckEnabled)
         .mockRejectedValueOnce("toggle failed")
         .mockReturnValueOnce(never()),
-    target: () => checkbox("A"),
+    act: (user: UserEvent) => user.click(checkbox("A")),
   },
-])("次の$nameを始めると、前のエラー表示を消す", async ({ arm, target }) => {
+])("次の$nameを始めると、前のエラー表示を消す", async ({ arm, act: start }) => {
   arm();
   const { user } = await renderOpen();
 
-  await user.click(target());
+  await start(user);
   await waitFor(() => expect(orderCheckError()).not.toBeNull());
 
-  await user.click(target());
+  await start(user);
 
   expect(orderCheckError()).toBeNull();
 });
