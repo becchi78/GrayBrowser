@@ -1,15 +1,26 @@
 // TagBarEditDialog の、グループ混在の描画・↑/↓(即保存)・グループの作成/改名/削除・
 // タグの削除を確かめるテスト。閉じ方の共通規則(背景・Escape・処理中)は dialogs.test.tsx が受け持つ。
 import { beforeEach, expect, test, vi } from "vitest";
-import { screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import * as api from "../api";
-import { dragTo, lowerHalf, stubDragLayout, upperHalf } from "../testing/dragList";
+import {
+  dragTo,
+  lowerHalf,
+  moveTo,
+  press,
+  release,
+  stubDragLayout,
+  tap,
+  upperHalf,
+} from "../testing/dragList";
 import { never } from "../testing/async";
 import { renderWithProviders } from "../testing/render";
 import type { TagLayoutItemDto } from "../types";
 import { TagBarEditDialog } from "./TagBarEditDialog";
 
 vi.mock("../api", () => ({
+  getCollapsedTagDialogGroups: vi.fn(),
+  setCollapsedTagDialogGroups: vi.fn(),
   getTagLayout: vi.fn(),
   moveTagLayoutItemTo: vi.fn(),
   createTagGroup: vi.fn(),
@@ -72,6 +83,8 @@ async function renderDialog(
 const moveCatToEnd = () => dragTo(screen.getByText("猫"), upperHalf(0), lowerHalf(4));
 
 beforeEach(() => {
+  vi.mocked(api.getCollapsedTagDialogGroups).mockResolvedValue([]);
+  vi.mocked(api.setCollapsedTagDialogGroups).mockResolvedValue(undefined);
   stubDragLayout();
   vi.mocked(api.getTagLayout).mockResolvedValue(LAYOUT);
   vi.mocked(api.moveTagLayoutItemTo).mockResolvedValue(LAYOUT);
@@ -441,4 +454,110 @@ test("開き直したときの取得に失敗すると、前回の一覧は残�
 
   expect(await screen.findByTestId("tag-bar-edit-error")).toHaveTextContent("取得に失敗");
   expect(screen.queryByTestId("tag-bar-edit-row")).toBeNull();
+});
+
+// ---- グループの開閉 ----
+
+const groupRow = () => screen.getByTestId("tag-bar-edit-group-row");
+const groupToggle = () => screen.getByTestId("tag-bar-edit-group-toggle");
+
+test("見出しのクリックで開閉し、件数を出して、開閉を保存する", async () => {
+  const { user } = await renderDialog();
+  expect(screen.getByTestId("tag-bar-edit-group-count")).toHaveTextContent("2");
+
+  await user.click(groupRow());
+
+  expect(rows()).toEqual(["猫", "[動物]", "犬"]);
+  expect(groupToggle()).toHaveAttribute("aria-expanded", "false");
+  expect(screen.getByTestId("tag-bar-edit-group-count")).toHaveTextContent("2");
+  expect(api.setCollapsedTagDialogGroups).toHaveBeenLastCalledWith([10]);
+
+  await user.click(groupToggle());
+
+  expect(rows()).toHaveLength(5);
+  expect(api.setCollapsedTagDialogGroups).toHaveBeenLastCalledWith([]);
+});
+
+test("閉じて開き直しても、閉じたまま", async () => {
+  const props = { onClose: vi.fn(), onChanged: vi.fn(), onTagDeleted: vi.fn() };
+  const { user, rerender } = renderWithProviders(<TagBarEditDialog open={true} {...props} />);
+  await screen.findByTestId("tag-bar-edit-list");
+  await user.click(groupToggle());
+
+  rerender(<TagBarEditDialog open={false} {...props} />);
+  rerender(<TagBarEditDialog open={true} {...props} />);
+  await screen.findByTestId("tag-bar-edit-list");
+
+  expect(rows()).toEqual(["猫", "[動物]", "犬"]);
+});
+
+test("見出しをドラッグしても、✎・削除・名前の入力欄を押しても、開閉しない", async () => {
+  const { user } = await renderDialog();
+
+  // ドラッグの終わりにブラウザが出す click も届かせる。
+  press(groupRow(), upperHalf(1));
+  moveTo(lowerHalf(4));
+  release(lowerHalf(4));
+  fireEvent.click(groupRow());
+  await waitFor(() => expect(api.moveTagLayoutItemTo).toHaveBeenCalled());
+
+  await user.click(screen.getByTestId("tag-bar-edit-group-delete-btn"));
+  await user.click(screen.getByTestId("confirm-dialog-cancel-btn"));
+  await user.click(screen.getByTestId("tag-bar-edit-group-edit-btn"));
+  await user.click(screen.getByTestId("tag-bar-edit-group-name-input"));
+  await user.click(groupRow());
+  await user.click(screen.getByTestId("tag-bar-edit-group-cancel-btn"));
+
+  expect(rows()).toHaveLength(5);
+  expect(api.setCollapsedTagDialogGroups).not.toHaveBeenCalled();
+});
+
+test("別の行の名前の編集中は見出しで開閉でき、編集中の行があるグループは閉じられない", async () => {
+  const { user } = await renderDialog();
+
+  await user.click(screen.getAllByTestId("tag-bar-edit-tag-edit-btn")[0]);
+  await user.click(groupRow());
+  expect(screen.queryByText("鳥")).toBeNull();
+  await user.click(groupRow());
+
+  await user.click(screen.getAllByTestId("tag-bar-edit-tag-edit-btn")[0]);
+  expect(screen.getByTestId("tag-bar-edit-tag-name-input")).toHaveValue("鳥");
+  expect(groupToggle()).toBeDisabled();
+  await user.click(groupRow());
+  expect(screen.getByTestId("tag-bar-edit-tag-name-input")).toBeInTheDocument();
+});
+
+test("閉じて見えなくなった行だけ、選択から外れる", async () => {
+  const { user } = await renderDialog();
+  const rowOf = (name: string) => screen.getByText(name).closest("li")!;
+  await tap(rowOf("猫"));
+  await tap(rowOf("鳥"), { ctrlKey: true });
+
+  await user.click(groupToggle());
+  await user.click(groupToggle());
+
+  expect(rowOf("猫")).toHaveClass("drag-row--selected");
+  expect(rowOf("鳥")).not.toHaveClass("drag-row--selected");
+});
+
+test("閉じたグループは、下半分に落とすと末尾に入り、グループごと移せる", async () => {
+  const { user } = await renderDialog();
+  await user.click(groupToggle());
+  // 行は 0:猫 1:[動物] 2:犬。
+  press(screen.getByText("犬"), upperHalf(2));
+  moveTo(lowerHalf(1));
+  const indicator = screen.getByTestId("drag-indicator");
+  expect(indicator).toHaveClass("drag-indicator--grouped");
+  expect(indicator.style.top).toBe("40px");
+  release(lowerHalf(1));
+  await waitFor(() =>
+    expect(api.moveTagLayoutItemTo).toHaveBeenLastCalledWith([{ kind: "tag", id: 2 }], 10, null),
+  );
+
+  await dragTo(groupRow(), upperHalf(1), upperHalf(0));
+
+  expect(api.moveTagLayoutItemTo).toHaveBeenLastCalledWith([{ kind: "group", id: 10 }], null, {
+    kind: "tag",
+    id: 1,
+  });
 });

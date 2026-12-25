@@ -18,6 +18,10 @@ import { renderWithProviders } from "./testing/render";
 import type { FolderLayoutItemDto, TagLayoutItemDto } from "./types";
 
 vi.mock("./api", () => ({
+  getCollapsedFolderDialogGroups: vi.fn(),
+  setCollapsedFolderDialogGroups: vi.fn(),
+  getCollapsedTagDialogGroups: vi.fn(),
+  setCollapsedTagDialogGroups: vi.fn(),
   getFolderLayout: vi.fn(),
   getTagLayout: vi.fn(),
   listWatchCheckDisabledFolders: vi.fn(),
@@ -43,6 +47,10 @@ const FOLDERS: FolderLayoutItemDto[] = [
 let layout: ReturnType<typeof stubDragLayout>;
 
 beforeEach(() => {
+  vi.mocked(api.getCollapsedFolderDialogGroups).mockResolvedValue([]);
+  vi.mocked(api.setCollapsedFolderDialogGroups).mockResolvedValue(undefined);
+  vi.mocked(api.getCollapsedTagDialogGroups).mockResolvedValue([]);
+  vi.mocked(api.setCollapsedTagDialogGroups).mockResolvedValue(undefined);
   layout = stubDragLayout();
   vi.mocked(api.getTagLayout).mockResolvedValue(TAGS);
   vi.mocked(api.getFolderLayout).mockResolvedValue(FOLDERS);
@@ -333,15 +341,16 @@ describe("行の選択", () => {
     expect(onClose).not.toHaveBeenCalled();
   });
 
-  test("見出しと余白のクリックで解除し、ボタンは選択に影響しない", async () => {
+  test("余白のクリックで解除し、見出しのクリックとボタンは選択に影響しない", async () => {
     const { user, onClose } = await renderTags();
 
     await tap(rowOf("猫"));
     await user.click(screen.getByTestId("tag-bar-edit-add-group-btn"));
     expect(selected()).toEqual(["猫"]);
+    // 見出しのクリックは開閉だけで、閉じても見えている行の選択は残る。
     await tap(rowOf("動物"));
-    expect(selected()).toEqual([]);
-    await tap(rowOf("猫"));
+    expect(screen.queryByText("鳥")).toBeNull();
+    expect(selected()).toEqual(["猫"]);
     await user.click(screen.getByRole("heading"));
     expect(selected()).toEqual([]);
     expect(onClose).not.toHaveBeenCalled();

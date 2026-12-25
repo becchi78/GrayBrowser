@@ -10,6 +10,8 @@ import type { FolderLayoutItemDto, RenameWatchFolderResult, ScanSummary } from "
 import { FolderDialog } from "./FolderDialog";
 
 vi.mock("../api", () => ({
+  getCollapsedFolderDialogGroups: vi.fn(),
+  setCollapsedFolderDialogGroups: vi.fn(),
   countVideosUnderFolder: vi.fn(),
   createFolderGroup: vi.fn(),
   deleteFolderGroup: vi.fn(),
@@ -50,6 +52,8 @@ const nextLayout = (...paths: string[]) =>
   vi.mocked(api.getFolderLayout).mockResolvedValue(flat(...paths));
 
 beforeEach(() => {
+  vi.mocked(api.getCollapsedFolderDialogGroups).mockResolvedValue([]);
+  vi.mocked(api.setCollapsedFolderDialogGroups).mockResolvedValue(undefined);
   // 失敗の経路では console.error に出すだけなので、テストの出力を汚さないよう黙らせる。
   vi.spyOn(console, "error").mockImplementation(() => {});
   stubDragLayout();
@@ -1030,4 +1034,72 @@ test("解除が失敗したら、確認を開いたまま押せる状態に戻�
   expect(confirmDialog()).toBeInTheDocument();
   expect(paths()).toEqual(["A", "B", "C"]);
   expect(onChanged).not.toHaveBeenCalled();
+});
+
+// ---- グループの開閉 ----
+
+const groupToggle = () => screen.getByTestId("tag-bar-edit-group-toggle");
+const groupCount = () => screen.getByTestId("tag-bar-edit-group-count");
+
+test("見出しのクリックで開閉し、件数を出して、開閉を保存する", async () => {
+  const { user } = await renderGrouped([group(1, "g", ["A", "B"]), ...flat("C")], 3);
+  expect(groupCount()).toHaveTextContent("2");
+  expect(groupToggle()).toHaveAttribute("aria-expanded", "true");
+
+  await user.click(groupRows()[0]);
+
+  expect(paths()).toEqual(["C"]);
+  expect(groupCount()).toHaveTextContent("2");
+  expect(groupToggle()).toHaveAttribute("aria-expanded", "false");
+  expect(api.setCollapsedFolderDialogGroups).toHaveBeenLastCalledWith([1]);
+
+  await user.click(groupRows()[0]);
+
+  expect(paths()).toEqual(["A", "B", "C"]);
+  expect(api.setCollapsedFolderDialogGroups).toHaveBeenLastCalledWith([]);
+});
+
+test("開閉ボタンはキーボードで押せる", async () => {
+  const { user } = await renderGrouped([group(1, "g", ["A"])], 1);
+
+  groupToggle().focus();
+  await user.keyboard("{Enter}");
+  expect(paths()).toEqual([]);
+  await user.keyboard(" ");
+  expect(paths()).toEqual(["A"]);
+});
+
+test("保存してある開閉の状態で開く", async () => {
+  vi.mocked(api.getCollapsedFolderDialogGroups).mockResolvedValue([1]);
+  await renderGrouped([group(1, "g", ["A"]), ...flat("B")], 1);
+
+  expect(paths()).toEqual(["B"]);
+});
+
+test("閉じたグループの下半分へ落とすと、グループの末尾に入る", async () => {
+  vi.mocked(api.getCollapsedFolderDialogGroups).mockResolvedValue([1]);
+  vi.mocked(api.moveFolderLayoutItemTo).mockResolvedValue([group(1, "g", ["A", "B"])]);
+  await renderGrouped([group(1, "g", ["A"]), ...flat("B")], 1);
+
+  // 行は 0:[g] 1:B。
+  await dragTo(row("B"), upperHalf(1), lowerHalf(0));
+
+  expect(api.moveFolderLayoutItemTo).toHaveBeenCalledWith(
+    [{ kind: "folder", path: "B" }],
+    1,
+    null,
+  );
+  await waitFor(() => expect(groupCount()).toHaveTextContent("2"));
+  expect(paths()).toEqual([]);
+});
+
+test("パスの編集中の行があるグループは、閉じられない", async () => {
+  const { user } = await renderGrouped([group(1, "g", ["A"])], 1);
+
+  await user.click(inRow("A", "folder-row-edit-btn"));
+  expect(groupToggle()).toBeDisabled();
+  await user.click(groupRows()[0]);
+
+  expect(screen.getByTestId("folder-row-path-input")).toBeInTheDocument();
+  expect(api.setCollapsedFolderDialogGroups).not.toHaveBeenCalled();
 });

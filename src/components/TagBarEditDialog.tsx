@@ -3,10 +3,12 @@ import {
   createTagGroup,
   deleteTag,
   deleteTagGroup,
+  getCollapsedTagDialogGroups,
   getTagLayout,
   moveTagLayoutItemTo,
   renameTag,
   renameTagGroup,
+  setCollapsedTagDialogGroups,
 } from "../api";
 import { buildTagDeleteMessage } from "../lib/tagDeleteMessage";
 import type { TagLayoutItemDto, TagWithCountDto } from "../types";
@@ -16,6 +18,7 @@ import { TagGroupRow } from "./TagGroupRow";
 import { TagRow } from "./TagRow";
 import { errorText } from "../lib/errorText";
 import type { DragRow } from "../lib/dragReorder";
+import { useCollapsedGroups } from "../useCollapsedGroups";
 import { useDragReorder } from "../useDragReorder";
 
 interface Props {
@@ -32,7 +35,8 @@ interface Props {
 
 type TagRef = { kind: "tag" | "group"; id: number };
 
-function dragRows(layout: TagLayoutItemDto[]): DragRow<TagRef>[] {
+// 閉じたグループの中の行は、描画もせず、ドラッグの対象にもしない。
+function dragRows(layout: TagLayoutItemDto[], collapsed: number[]): DragRow<TagRef>[] {
   const tagRow = (
     { id, name }: { id: number; name: string },
     groupId: number | null,
@@ -54,7 +58,7 @@ function dragRows(layout: TagLayoutItemDto[]): DragRow<TagRef>[] {
             isGroup: true,
             groupId: item.id,
           },
-          ...item.tags.map((tag) => tagRow(tag, item.id)),
+          ...(collapsed.includes(item.id) ? [] : item.tags.map((tag) => tagRow(tag, item.id))),
         ],
   );
 }
@@ -67,10 +71,20 @@ function dragRows(layout: TagLayoutItemDto[]): DragRow<TagRef>[] {
 export function TagBarEditDialog({ open, ...rest }: Props) {
   // 親は常時マウントして open だけ切り替える。本体を開くたびに作り直すことで、
   // 前回の入力状態や一覧(取得に失敗したときに残ってしまう)を確実に捨てる。
-  return open ? <TagBarEditDialogBody {...rest} /> : null;
+  // 開閉の状態は本体の外に持つ。開くたびに読み直すと、一瞬すべて開いて見える。
+  const groups = useCollapsedGroups(getCollapsedTagDialogGroups, setCollapsedTagDialogGroups);
+  return open ? <TagBarEditDialogBody {...rest} {...groups} /> : null;
 }
 
-function TagBarEditDialogBody({ onClose, onChanged, onTagDeleted }: Omit<Props, "open">) {
+type BodyProps = Omit<Props, "open"> & ReturnType<typeof useCollapsedGroups>;
+
+function TagBarEditDialogBody({
+  onClose,
+  onChanged,
+  onTagDeleted,
+  collapsed,
+  toggleGroup,
+}: BodyProps) {
   const [layout, setLayout] = useState<TagLayoutItemDto[]>([]);
   const [saving, setSaving] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<TagWithCountDto | null>(null);
@@ -104,6 +118,7 @@ function TagBarEditDialogBody({ onClose, onChanged, onTagDeleted }: Omit<Props, 
   }, []);
 
   const busy = saving || deleting;
+  const groupIds = layout.flatMap((item) => (item.kind === "group" ? [item.id] : []));
 
   async function handleDrop(items: TagRef[], groupId: number | null, before: TagRef | null) {
     setError(null);
@@ -122,7 +137,7 @@ function TagBarEditDialogBody({ onClose, onChanged, onTagDeleted }: Omit<Props, 
   const canDrag = !busy && editing === null && !confirming;
   const { onPointerDown, rowProps, dragging, overlay } = useDragReorder({
     open: true,
-    rows: dragRows(layout),
+    rows: dragRows(layout, collapsed),
     enabled: canDrag,
     covered: confirming,
     onDrop: handleDrop,
@@ -292,12 +307,19 @@ function TagBarEditDialogBody({ onClose, onChanged, onTagDeleted }: Omit<Props, 
                   />
                 );
               }
+              const closed = collapsed.includes(item.id);
               return (
                 // 見出しと中のタグは、同じ平らな <ul> の兄弟の <li> にする(インデントはクラスで付ける)。
                 <Fragment key={`group-${item.id}`}>
                     <TagGroupRow
                       {...rowProps(`group:${item.id}`)}
                       name={item.name}
+                      count={item.tags.length}
+                      collapsed={closed}
+                      toggleDisabled={
+                        editing?.kind === "tag" && item.tags.some((tag) => tag.id === editing.id)
+                      }
+                      onToggle={() => toggleGroup(item.id, groupIds)}
                       busy={busy}
                       editing={editing?.kind === "group" && editing.id === item.id}
                       editingValue={editingValue}
@@ -308,7 +330,7 @@ function TagBarEditDialogBody({ onClose, onChanged, onTagDeleted }: Omit<Props, 
                       onSaveEdit={handleSaveEdit}
                       onCancelEdit={() => setEditing(null)}
                     />
-                    {item.tags.map((tag) => (
+                    {!closed && item.tags.map((tag) => (
                       <TagRow
                         key={`tag-${tag.id}`}
                         {...rowProps(`tag:${tag.id}`)}

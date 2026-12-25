@@ -214,3 +214,31 @@ fn collapsed_folder_groups_round_trip_apart_from_tag_groups() {
     assert_eq!(queries::get_collapsed_folder_groups(&conn).unwrap(), [2, 1]);
     assert!(queries::get_collapsed_tag_groups(&conn).unwrap().is_empty());
 }
+
+#[test]
+fn collapsed_dialog_groups_are_kept_apart_from_the_main_screen() {
+    let (_dir, db) = init_temp_db();
+    let conn = db.writer.lock().unwrap();
+    assert!(queries::get_collapsed_folder_dialog_groups(&conn)
+        .unwrap()
+        .is_empty());
+    assert!(queries::get_collapsed_tag_dialog_groups(&conn)
+        .unwrap()
+        .is_empty());
+
+    queries::set_collapsed_folder_dialog_groups(&conn, &[2, 1, 2]).unwrap();
+    queries::set_collapsed_tag_dialog_groups(&conn, &[3]).unwrap();
+
+    assert_eq!(
+        queries::get_collapsed_folder_dialog_groups(&conn).unwrap(),
+        [2, 1]
+    );
+    assert_eq!(
+        queries::get_collapsed_tag_dialog_groups(&conn).unwrap(),
+        [3]
+    );
+    assert!(queries::get_collapsed_folder_groups(&conn)
+        .unwrap()
+        .is_empty());
+    assert!(queries::get_collapsed_tag_groups(&conn).unwrap().is_empty());
+}
